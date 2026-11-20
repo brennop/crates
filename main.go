@@ -19,6 +19,7 @@ import (
 	"github.com/brennop/crates/app"
 	"github.com/brennop/crates/config"
 	"github.com/brennop/crates/events"
+	"github.com/brennop/crates/ui"
 )
 
 func main() {
@@ -74,7 +75,8 @@ func run() int {
 func runUI(a *app.App, bus *events.Bus) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGHUP)
 	defer cancel()
-	p := tea.NewProgram(newUI(ctx, a, bus), tea.WithContext(ctx))
+	p := tea.NewProgram(newUI(ctx, a, bus), tea.WithContext(ctx),
+		tea.WithFilter(ui.NewWheelFilter().Filter))
 	_, err := p.Run()
 	cancel()
 	if errors.Is(err, tea.ErrInterrupted) || errors.Is(err, tea.ErrProgramKilled) && ctx.Err() != nil {

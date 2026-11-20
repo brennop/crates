@@ -433,24 +433,27 @@ func (m *Library) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.seekClick(msg)
 	case tea.MouseWheelMsg:
-		up, down := msg.Button == tea.MouseWheelUp, msg.Button == tea.MouseWheelDown
+		// Without the WheelFilter (as in tests), one notch at a time.
+		if w, ok := NewWheelFilter().Filter(m, msg).(wheelMsg); ok {
+			return m.Update(w)
+		}
+		return m, nil
+	case wheelMsg:
 		if m.mouseBlocked() {
 			// With the mouse on, the terminal sends the wheel here instead
 			// of as arrow keys; a dialog or prompt still gets them as keys.
-			switch {
-			case up:
-				return m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
-			case down:
-				return m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+			k := tea.KeyPressMsg{Code: tea.KeyDown}
+			if msg.Rows < 0 {
+				k.Code = tea.KeyUp
 			}
-			return m, nil
+			var cmds []tea.Cmd
+			for range abs(msg.Rows) {
+				_, cmd := m.Update(k)
+				cmds = append(cmds, cmd)
+			}
+			return m, tea.Batch(cmds...)
 		}
-		switch {
-		case up:
-			m.scrollBy(-wheelRows)
-		case down:
-			m.scrollBy(wheelRows)
-		}
+		m.scrollBy(msg.Rows * wheelRows)
 		return m, nil
 
 	case spinner.TickMsg:
