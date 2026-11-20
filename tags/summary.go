@@ -62,11 +62,43 @@ func summaryOf(m tag.Metadata) model.TagSummary {
 		Comment:     clean(m.Comment()),
 	}
 	raw := m.Raw()
+	if isID3v2(m.Format()) {
+		s.Comment = id3Comment(raw)
+	}
 	// ID3v2.3 and 2.4 use four-letter frame IDs, ID3v2.2 three-letter ones;
 	// FLAC's Vorbis comments come lowercased.
 	s.BPM = parseBPM(rawText(raw, "TBPM", "TBP", "bpm"))
 	s.Key = rawText(raw, "TKEY", "TKE", "initialkey", "key")
 	return s
+}
+
+func isID3v2(f tag.Format) bool {
+	return f == tag.ID3v2_2 || f == tag.ID3v2_3 || f == tag.ID3v2_4
+}
+
+// id3Comment returns the text of the first comment frame with no
+// description: the one kid3 calls "Comment" and writes. dhowden/tag's
+// Comment() takes the first COMM frame whatever its description, and returns
+// the description when there is one, so a file iTunes tagged reads as
+// "iTunPGAP" (or "iTunNORM", "iTunSMPB") and edits to the real comment never
+// show. Repeated frames come keyed COMM, COMM_0, COMM_1, ... in tag order.
+func id3Comment(raw map[string]any) string {
+	for _, id := range []string{"COMM", "COM"} {
+		for i := -1; ; i++ {
+			key := id
+			if i >= 0 {
+				key = id + "_" + strconv.Itoa(i)
+			}
+			v, ok := raw[key]
+			if !ok {
+				break
+			}
+			if c, ok := v.(*tag.Comm); ok && c.Description == "" {
+				return clean(c.Text)
+			}
+		}
+	}
+	return ""
 }
 
 // rawText returns the first of the named frames that holds text.

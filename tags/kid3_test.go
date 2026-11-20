@@ -67,7 +67,7 @@ func TestFullFixtures(t *testing.T) {
 			got := frameMap(frames)
 			s := f.Summary
 			want := map[string]string{}
-			for name, field := range FakeFieldFrames {
+			for name, field := range FieldFrames {
 				if v, _ := s.Field(field); v != "" {
 					want[name] = v
 				}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/brennop/crates/analysis"
 	"github.com/brennop/crates/model"
+	"github.com/brennop/crates/tags"
 )
 
 // Apple Music cannot play FLAC, so a FLAC inbox track goes into master as a
@@ -56,7 +57,8 @@ func (a *App) masterSource(ctx context.Context, t model.Track) (src model.Track,
 	if err := a.encode(ctx, t.Path, dst); err != nil {
 		return fail(err)
 	}
-	if err := a.tags.Write(ctx, []string{dst}, flacFrames(t.Summary)); err != nil {
+	frames := flacFrames(t.Summary)
+	if err := a.tags.Write(ctx, []string{dst}, frames); err != nil {
 		return fail(fmt.Errorf("copy tags: %w", err))
 	}
 	fi, err := os.Stat(dst)
@@ -66,6 +68,9 @@ func (a *App) masterSource(ctx context.Context, t model.Track) (src model.Track,
 	s, d, err := a.tags.Summary(dst)
 	if err != nil {
 		return fail(err)
+	}
+	if err := tags.CheckWritten(dst, s, frames); err != nil {
+		return fail(fmt.Errorf("copy tags: %w", err))
 	}
 	return model.Track{Path: dst, Size: fi.Size(), ModTime: fi.ModTime(), Summary: s, Duration: d}, cleanup, nil
 }

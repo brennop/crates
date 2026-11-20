@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/brennop/crates/model"
+	"github.com/brennop/crates/tags"
 )
 
 // FullTags reads every frame of a track's ID3v2 tag through kid3-cli. An
@@ -19,7 +20,8 @@ func (a *App) FullTags(ctx context.Context, id model.TrackID) ([]model.Frame, er
 }
 
 // WriteTags applies the same changes to every track, then re-reads each
-// summary into the index and asks Music to refresh tracks it holds. Music
+// summary into the index (an error when it does not show a value written,
+// see tags.CheckWritten) and asks Music to refresh tracks it holds. Music
 // refresh failures are reported on the bus; the write itself stands.
 //
 // If the playing track is among ids and the player then fails to read it,
@@ -48,6 +50,12 @@ func (a *App) WriteTags(ctx context.Context, ids []model.TrackID, changes []mode
 		}
 		if fi, err := os.Stat(t.Path); err == nil {
 			t.Size, t.ModTime = fi.Size(), fi.ModTime()
+		}
+		if werr == nil {
+			// kid3 said it saved; make sure the reader sees what was written.
+			if err := tags.CheckWritten(t.Path, s, changes); err != nil {
+				errs = append(errs, err)
+			}
 		}
 		t.Summary = s
 		if d != 0 {

@@ -14,7 +14,7 @@ import (
 
 // Fake is an in-memory Store for tests. Each path holds a list of frames;
 // Summary derives a TagSummary from them through the kid3 names listed in
-// FakeFieldFrames. Failures are scripted per call kind and path.
+// FieldFrames. Failures are scripted per call kind and path.
 type Fake struct {
 	mu        sync.Mutex
 	files     map[string]*fakeFile
@@ -48,15 +48,6 @@ const (
 	OpWrite   = "write"
 )
 
-// FakeFieldFrames maps the frame names the fake reads its summary from to
-// TagSummary fields; they are the names kid3-cli uses.
-var FakeFieldFrames = map[string]string{
-	"Title": model.FieldTitle, "Artist": model.FieldArtist, "Album": model.FieldAlbum,
-	"Album Artist": model.FieldAlbumArtist, "Track Number": model.FieldTrackNumber,
-	"Date": model.FieldYear, "Genre": model.FieldGenre, "Comment": model.FieldComment,
-	"BPM": model.FieldBPM, "Initial Key": model.FieldKey,
-}
-
 // Close marks the fake closed; see Closed.
 func (f *Fake) Close() error {
 	f.mu.Lock()
@@ -87,7 +78,7 @@ func (f *Fake) Put(path string, d time.Duration, frames ...model.Frame) {
 // PutSummary adds or replaces a file whose frames hold s.
 func (f *Fake) PutSummary(path string, d time.Duration, s model.TagSummary) {
 	var frames []model.Frame
-	for name, field := range FakeFieldFrames {
+	for name, field := range FieldFrames {
 		if v, _ := s.Field(field); v != "" {
 			frames = append(frames, model.Frame{Name: name, Value: v})
 		}
@@ -177,7 +168,7 @@ func (f *Fake) Summary(path string) (model.TagSummary, time.Duration, error) {
 		if fr.Index != 0 {
 			continue
 		}
-		setField(&s, FakeFieldFrames[fr.Name], fr.Value)
+		setField(&s, FieldFrames[fr.Name], fr.Value)
 	}
 	return s, ff.duration, nil
 }

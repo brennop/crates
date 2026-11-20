@@ -68,6 +68,8 @@ So `model.FrameChange` is `{Name, Index, Value}`, sent as `Ref()` (`Name` or `Na
 - **Year.** kid3 shows the raw `Date` text (`2001-05-02` is possible). The summary keeps only the year as a number.
 - **Track.** kid3 shows the raw `Track Number` text (`3/12`). The summary keeps the leading number.
 - **BPM.** kid3 shows the raw text. The summary parses it as a number, accepts a comma as the decimal point, and treats anything else as unset.
+- **Comment.** kid3's `Comment` is the COMM frame with an empty description; COMM frames with a description get their own names (`iTunNORM`, `iTunSMPB`, and iTunPGAP as `Gapless Playback`). `dhowden/tag`'s `Comment()` takes the first COMM frame whatever its description and returns the description when there is one, so iTunes-tagged files read as `iTunPGAP`. The summary reads the first undescribed COMM frame itself.
+- After every write, `tags.CheckWritten` compares the re-read summary with the values written and reports a `WriteMismatchError` when they differ, so a new disagreement shows as an error instead of an edit that silently does nothing.
 - No disagreement on any text field of the ID3v2.3, ID3v2.4, UTF-16, quoted or NFD fixtures.
 
 ## Duration

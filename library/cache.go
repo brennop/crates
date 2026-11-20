@@ -13,9 +13,11 @@ import (
 	"github.com/brennop/crates/model"
 )
 
-// schemaVersion is stored in schema_version. Bump it when the table changes:
-// the next start then deletes the cache and rebuilds it with a full scan.
-const schemaVersion = 2
+// schemaVersion is stored in schema_version. Bump it when the table changes,
+// or when the summary reader changes what it reads from unchanged files: the
+// next start then deletes the cache and rebuilds it with a full scan.
+// 3: comments of iTunes-tagged files no longer read as "iTunPGAP".
+const schemaVersion = 3
 
 var createStatements = []string{
 	`CREATE TABLE schema_version (version INTEGER NOT NULL)`,

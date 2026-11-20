@@ -49,6 +49,9 @@ type Options struct {
 	// XingFrames, when non-zero, is the frame count the Xing header claims
 	// instead of the real one, so a test can tell the header was used.
 	XingFrames int
+	// ITunes writes the iTunPGAP, iTunNORM and iTunSMPB comment frames
+	// iTunes adds, ahead of the comment, as iTunes-tagged files have them.
+	ITunes bool
 }
 
 func (o Options) frames() int {
@@ -73,9 +76,9 @@ func MP3(o Options) []byte {
 	var b bytes.Buffer
 	switch o.Tag {
 	case ID3v23:
-		b.Write(id3v2(3, o.Summary))
+		b.Write(id3v2(3, o.Summary, o.ITunes))
 	case ID3v24:
-		b.Write(id3v2(4, o.Summary))
+		b.Write(id3v2(4, o.Summary, o.ITunes))
 	}
 	n := o.frames()
 	if o.Xing {
@@ -119,7 +122,7 @@ func xingFrame(frames, size int) []byte {
 
 // ---- ID3v2 ----
 
-func id3v2(version byte, s model.TagSummary) []byte {
+func id3v2(version byte, s model.TagSummary, itunes bool) []byte {
 	yearID := "TYER"
 	if version == 4 {
 		yearID = "TDRC"
@@ -149,6 +152,11 @@ func id3v2(version byte, s model.TagSummary) []byte {
 	add("TRCK", itoa(s.TrackNumber))
 	add(yearID, itoa(s.Year))
 	add("TCON", s.Genre)
+	if itunes {
+		addRaw("COMM", describedCommentFrameData("iTunPGAP", "0"))
+		addRaw("COMM", describedCommentFrameData("iTunNORM", " 00000F4F 0000102A"))
+		addRaw("COMM", describedCommentFrameData("iTunSMPB", " 00000000 00000210"))
+	}
 	if s.Comment != "" {
 		addRaw("COMM", commentFrameData(version, s.Comment))
 	}
@@ -194,6 +202,14 @@ func commentFrameData(version byte, val string) []byte {
 		out = append(out, 0)
 	}
 	return append(out, data[1:]...)
+}
+
+// describedCommentFrameData encodes a Latin-1 COMM body with a short
+// description, as iTunes writes its iTunNORM-style frames.
+func describedCommentFrameData(desc, val string) []byte {
+	out := append([]byte{0}, "eng"...)
+	out = append(append(out, desc...), 0)
+	return append(out, val...)
 }
 
 func syncsafe(n int) [4]byte {
