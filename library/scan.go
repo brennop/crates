@@ -30,10 +30,15 @@ type file struct {
 	mtime time.Time
 }
 
-// isTrackName keeps .mp3 files that are not dotfiles. Partial downloads
-// (.part, .crdownload) fail the extension test.
-func isTrackName(name string) bool {
-	return !strings.HasPrefix(name, ".") && strings.EqualFold(filepath.Ext(name), ".mp3")
+// isTrackName keeps .mp3 files that are not dotfiles, and in an inbox also
+// .flac files, which promote converts to MP3 (Music cannot play FLAC).
+// Partial downloads (.part, .crdownload) fail the extension test.
+func isTrackName(role model.Role, name string) bool {
+	if strings.HasPrefix(name, ".") {
+		return false
+	}
+	ext := filepath.Ext(name)
+	return strings.EqualFold(ext, ".mp3") || (role == model.Inbox && strings.EqualFold(ext, ".flac"))
 }
 
 // listRoot returns the track files under r. complete is false when some part
@@ -48,7 +53,7 @@ func listRoot(r *root) ([]file, bool, error) {
 			return nil, false, err
 		}
 		for _, e := range entries {
-			if !isTrackName(e.Name()) {
+			if !isTrackName(r.role, e.Name()) {
 				continue
 			}
 			f, ok, err := statFile(r, pathnorm.Child(r.dir, e.Name()))
@@ -71,7 +76,7 @@ func listRoot(r *root) ([]file, bool, error) {
 			}
 			return nil
 		}
-		if !isTrackName(d.Name()) {
+		if !isTrackName(r.role, d.Name()) {
 			return nil
 		}
 		f, ok, err := statFile(r, pathnorm.Child(filepath.Dir(p), d.Name()))

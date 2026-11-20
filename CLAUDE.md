@@ -43,6 +43,6 @@ It fails if the jobs together pass 2 GB, if any job passes its 1.2 GB cap, or if
 The owner's Mac has 8 GB of RAM. An analysis job that used memory without limit, plus a cancel that left its Python child running, once froze it and forced a hard restart. Anything that starts ML models, audio decoding or other heavy subprocesses:
 
 - Measure peak memory and CPU on realistic input (a full-length track, the whole library), with every job that runs at once running together. A short clip proves nothing: memory can grow with input length.
-- Run it through `analysis.runGroup` (or the same pattern): its own process group, killed as a group on cancel and on quit, a memory cap, lower priority. `exec.CommandContext` kills only the direct child; `uv`, shells and wrappers leave their children running.
+- Run it through `analysis.RunGroup` (or the same pattern): its own process group, killed as a group on cancel and on quit, a memory cap, lower priority. `exec.CommandContext` kills only the direct child; `uv`, shells and wrappers leave their children running.
 - Test that cancelling mid-run leaves no process behind, with the real program.
 - Limit threads (torch, BLAS) so playback and the rest of the machine keep working.

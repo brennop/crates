@@ -46,7 +46,7 @@ func TestRunGroupCancelKillsGrandchildren(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	errc := make(chan error, 1)
 	go func() {
-		_, _, err := runGroup(ctx, "/bin/sh", args...)
+		_, _, err := RunGroup(ctx, "/bin/sh", args...)
 		errc <- err
 	}()
 	waitFile(t, pidFile)
@@ -72,7 +72,7 @@ func TestRunGroupMemoryLimit(t *testing.T) {
 		asked = pgid
 		return MemoryLimit + 1, nil
 	}
-	_, _, err := runGroup(context.Background(), "/bin/sh", args...)
+	_, _, err := RunGroup(context.Background(), "/bin/sh", args...)
 	if !errors.Is(err, ErrTooMuchMemory) {
 		t.Fatalf("err = %v", err)
 	}

@@ -53,10 +53,10 @@ var groupRSS = func(pgid int) (int64, error) {
 	return total, nil
 }
 
-// runGroup runs name with args in a new process group at lower priority,
+// RunGroup runs name with args in a new process group at lower priority,
 // and returns its stdout and stderr. Cancelling ctx, or the group passing
 // MemoryLimit, kills the whole group.
-func runGroup(ctx context.Context, name string, args ...string) (stdout, stderr []byte, err error) {
+func RunGroup(ctx context.Context, name string, args ...string) (stdout, stderr []byte, err error) {
 	if nice, lerr := exec.LookPath("nice"); lerr == nil {
 		name, args = nice, append([]string{"-n", niceness, name}, args...)
 	}

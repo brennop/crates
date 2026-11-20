@@ -60,6 +60,7 @@ type App struct {
 	required []string
 	mode     fsops.Mode
 	fs       fileOps
+	encode   func(ctx context.Context, src, dst string) error // FLAC to MP3; swappable in tests
 
 	// opMu serializes operations that change files, the index or Music:
 	// promote, overwrite, delete, tag writes, playlist writes.
@@ -153,6 +154,7 @@ func New(cfg Config) (*App, error) {
 		required: append([]string(nil), cfg.Settings.RequiredTags...),
 		mode:     mode,
 		fs:       realFS{},
+		encode:   encodeMP3,
 		pos:      -1,
 		musicOn:  cfg.Settings.Music.Enabled,
 		kick:     make(chan struct{}, 1),

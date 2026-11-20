@@ -16,7 +16,8 @@ import (
 	"github.com/brennop/crates/model"
 )
 
-// Summary reads the tag summary and the audio duration of one MP3 natively,
+// Summary reads the tag summary and the audio duration of one MP3 (or the
+// tags of a FLAC, whose duration is 0) natively,
 // with no process per file. A file with no tags is not an error: it returns
 // an empty summary. A tag that cannot be parsed is. Duration is best effort:
 // from the Xing header when there is one, otherwise assuming constant
@@ -41,6 +42,9 @@ func Summary(path string) (model.TagSummary, time.Duration, error) {
 		return model.TagSummary{}, 0, fmt.Errorf("read tags: %w", err)
 	default:
 		s = summaryOf(m)
+		if m.FileType() == tag.FLAC {
+			return s, 0, nil // mpv fills it in on first play
+		}
 	}
 	return s, duration(f, fi), nil
 }
@@ -58,9 +62,10 @@ func summaryOf(m tag.Metadata) model.TagSummary {
 		Comment:     clean(m.Comment()),
 	}
 	raw := m.Raw()
-	// ID3v2.3 and 2.4 use four-letter frame IDs, ID3v2.2 three-letter ones.
-	s.BPM = parseBPM(rawText(raw, "TBPM", "TBP"))
-	s.Key = rawText(raw, "TKEY", "TKE")
+	// ID3v2.3 and 2.4 use four-letter frame IDs, ID3v2.2 three-letter ones;
+	// FLAC's Vorbis comments come lowercased.
+	s.BPM = parseBPM(rawText(raw, "TBPM", "TBP", "bpm"))
+	s.Key = rawText(raw, "TKEY", "TKE", "initialkey", "key")
 	return s
 }
 

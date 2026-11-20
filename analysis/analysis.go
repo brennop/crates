@@ -189,7 +189,7 @@ func (a *Analyzer) script(ctx context.Context, out any, name string, args ...str
 	}
 	ctx, cancel := context.WithTimeout(ctx, ScriptTimeout)
 	defer cancel()
-	stdout, stderr, err := runGroup(ctx, uv, append([]string{"run", "--quiet", "--script", filepath.Join(dir, name)}, args...)...)
+	stdout, stderr, err := RunGroup(ctx, uv, append([]string{"run", "--quiet", "--script", filepath.Join(dir, name)}, args...)...)
 	if err != nil {
 		if ctx.Err() != nil || errors.Is(err, ErrTooMuchMemory) {
 			return err

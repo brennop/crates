@@ -10,7 +10,7 @@ import (
 var ErrNoSpek = errors.New("spek not found on PATH: install it (brew install spek)")
 
 // Spek opens t in Spek, the spectrum viewer, and returns once its window
-// is closed. It runs like the scripts (runGroup): its own process group at
+// is closed. It runs like the scripts (RunGroup): its own process group at
 // lower priority, killed on cancel or past MemoryLimit. Spek peaks at
 // 0.12 GB on a 12:27 track. Tracks over MaxDuration are refused with
 // ErrTooLong.
@@ -22,7 +22,7 @@ func Spek(ctx context.Context, t Track) error {
 	if err != nil {
 		return ErrNoSpek
 	}
-	_, stderr, err := runGroup(ctx, spek, t.Path)
+	_, stderr, err := RunGroup(ctx, spek, t.Path)
 	if err != nil && ctx.Err() == nil && !errors.Is(err, ErrTooMuchMemory) {
 		if msg := lastLine(string(stderr)); msg != "" {
 			return errors.New(msg)

@@ -2,6 +2,7 @@ package tags
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -133,5 +134,29 @@ func BenchmarkSummary(b *testing.B) {
 		if _, _, err := Summary(p); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// TestSummaryFLAC reads a FLAC's Vorbis comments, BPM and key included. It
+// has no duration: mpv fills it in on first play.
+func TestSummaryFLAC(t *testing.T) {
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("no ffmpeg")
+	}
+	p := filepath.Join(t.TempDir(), "t.flac")
+	out, err := exec.Command(ffmpeg, "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "sine=d=1",
+		"-metadata", "TITLE=T", "-metadata", "ARTIST=A", "-metadata", "ALBUMARTIST=AA",
+		"-metadata", "COMMENT=Groovy", "-metadata", "BPM=124", "-metadata", "INITIALKEY=8A", p).CombinedOutput()
+	if err != nil {
+		t.Fatalf("ffmpeg: %v: %s", err, out)
+	}
+	s, d, err := Summary(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := model.TagSummary{Title: "T", Artist: "A", AlbumArtist: "AA", Comment: "Groovy", BPM: 124, Key: "8A"}
+	if s != want || d != 0 {
+		t.Fatalf("got %+v %v, want %+v 0", s, d, want)
 	}
 }

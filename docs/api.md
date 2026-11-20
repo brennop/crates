@@ -87,6 +87,8 @@ Change events come before state events when both are waiting.
 
 `PromoteSummary` holds `Promoted`, `Collisions` (`{Inbox, Existing, Name}`) and `Failures` (`{ID, Err}`). `DeleteSummary` holds `Deleted` and `Failures`. One track failing never stops the rest.
 
+**FLAC.** Inboxes also index `.flac` (master holds only `.mp3`, since Apple Music cannot play FLAC). `Promote` and `Overwrite` convert a FLAC to a 320 kbps MP3 with ffmpeg first (tags and cover kept), under the same base name with `.mp3`, so collisions and `CheckPromote` go by the `.mp3` name. The track keeps its ID and takes the MP3's size, tags and duration; the FLAC is then deleted per `delete_mode`, and a failure to delete it is published as `Error` (the promote stands). A failed conversion (no ffmpeg, no kid3-cli, a bad file) is a failure for that track and changes nothing. A FLAC in an inbox has no duration until it plays.
+
 ### Tags
 
 | Command | Result | Errors | Events after |

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"path/filepath"
 
 	"github.com/brennop/crates/events"
 	"github.com/brennop/crates/library"
@@ -41,7 +40,8 @@ type DeleteSummary struct {
 
 // Promote moves inbox tracks into master, one at a time, in order. A track
 // that fails does not stop the rest. Each promoted track keeps its ID, and
-// so its place in the queue.
+// so its place in the queue. A FLAC goes in as a 320 kbps MP3 and the FLAC
+// is discarded (see convert.go).
 func (a *App) Promote(ctx context.Context, ids []model.TrackID) PromoteSummary {
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
@@ -49,7 +49,7 @@ func (a *App) Promote(ctx context.Context, ids []model.TrackID) PromoteSummary {
 	for _, id := range ids {
 		err := ctx.Err()
 		if err == nil {
-			err = a.promote(id)
+			err = a.promote(ctx, id)
 		}
 		var c model.ErrCollision
 		switch {
@@ -65,15 +65,25 @@ func (a *App) Promote(ctx context.Context, ids []model.TrackID) PromoteSummary {
 }
 
 // promote runs the promote steps for one track. Callers hold opMu.
-func (a *App) promote(id model.TrackID) error {
+func (a *App) promote(ctx context.Context, id model.TrackID) error {
 	t, err := a.promotable(id)
 	if err != nil {
 		return err
 	}
+	// Checked before encoding a FLAC, so a collision costs no encode.
+	name := masterName(t.Path)
+	if m, ok := a.lib.FindMaster(name); ok {
+		return model.ErrCollision{Name: name, Existing: m.ID}
+	}
+	src, cleanup, err := a.masterSource(ctx, t)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
 	var missed bool
 	err = a.lib.Exclusive(func() error {
 		var err error
-		missed, err = a.promoteLocked(t)
+		missed, err = a.promoteLocked(t, src)
 		return err
 	})
 	if missed {
@@ -91,7 +101,7 @@ func (a *App) CheckPromote(id model.TrackID) error {
 	if err != nil {
 		return err
 	}
-	name := filepath.Base(t.Path)
+	name := masterName(t.Path)
 	if m, ok := a.lib.FindMaster(name); ok {
 		return model.ErrCollision{Name: name, Existing: m.ID}
 	}
@@ -114,27 +124,48 @@ func (a *App) promotable(id model.TrackID) (model.Track, error) {
 	return t, nil
 }
 
-// promoteLocked moves t into master under its own name and updates the
-// index under the same ID. missed is true when the move found a master file
-// the index does not know yet. Callers hold opMu and the library's Exclusive.
-func (a *App) promoteLocked(t model.Track) (missed bool, err error) {
-	name := filepath.Base(t.Path)
+// promoteLocked moves src (t's file, or its MP3 encode; see masterSource)
+// into master under t's master name and updates the index under the same
+// ID. After an encode it discards t's FLAC. missed is true when the move
+// found a master file the index does not know yet. Callers hold opMu and the
+// library's Exclusive.
+func (a *App) promoteLocked(t model.Track, src model.Track) (missed bool, err error) {
+	name := masterName(t.Path)
 	if m, ok := a.lib.FindMaster(name); ok {
 		return false, model.ErrCollision{Name: name, Existing: m.ID}
 	}
 	dst := pathnorm.Child(a.lib.MasterDir(), name)
-	if err := a.fs.Move(t.Path, dst); err != nil {
+	if err := a.fs.Move(src.Path, dst); err != nil {
 		var c model.ErrCollision
 		if errors.As(err, &c) {
 			return true, model.ErrCollision{Name: name}
 		}
 		return false, err
 	}
-	if err := a.lib.Move(t.ID, dst); err != nil {
+	if src.Path == t.Path {
+		err = a.lib.Move(t.ID, dst)
+	} else {
+		// The track takes the encode's file and the FLAC goes. Both happen
+		// under Exclusive, so no sweep sees the FLAC in between.
+		moved := src
+		moved.ID, moved.Path = t.ID, dst
+		if _, err = a.lib.Upsert(moved); err == nil {
+			a.discardFLAC(t.Path)
+		}
+	}
+	if err != nil {
 		return false, fmt.Errorf("moved %s into master, but the index was not updated: %w", name, err)
 	}
 	a.handToReconciler(t.ID)
 	return false, nil
+}
+
+// discardFLAC deletes a FLAC whose MP3 encode is now in master. A failure is
+// only reported: the track is in master either way.
+func (a *App) discardFLAC(path string) {
+	if err := a.fs.Delete(path, a.mode); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		a.report("discard FLAC after converting it", err)
+	}
 }
 
 // sweepMaster runs a master sweep in the background and reports failures.
@@ -147,7 +178,8 @@ func (a *App) sweepMaster() {
 // Overwrite replaces the master file that inbox track inboxID collides
 // with. The master track keeps its ID, its name and its Music entry, and
 // takes the inbox file's content and tags; the inbox track is removed. If
-// the collision is gone, it is a plain promote. An ErrBackupKept means the
+// the collision is gone, it is a plain promote. A FLAC is converted to MP3
+// first, as in Promote, and discarded after. An ErrBackupKept means the
 // overwrite is done but the old file was kept.
 func (a *App) Overwrite(ctx context.Context, inboxID model.TrackID) error {
 	a.opMu.Lock()
@@ -156,13 +188,18 @@ func (a *App) Overwrite(ctx context.Context, inboxID model.TrackID) error {
 	if err != nil {
 		return err
 	}
+	src, cleanup, err := a.masterSource(ctx, t)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
 	var missed bool
 	var refresh string
 	err = a.lib.Exclusive(func() error {
-		m, ok := a.lib.FindMaster(filepath.Base(t.Path))
+		m, ok := a.lib.FindMaster(masterName(t.Path))
 		if !ok {
 			var err error
-			missed, err = a.promoteLocked(t)
+			missed, err = a.promoteLocked(t, src)
 			return err
 		}
 		a.pmu.Lock()
@@ -173,17 +210,20 @@ func (a *App) Overwrite(ctx context.Context, inboxID model.TrackID) error {
 			return fmt.Errorf("stop playback: %w", stopErr)
 		}
 
-		err := a.fs.Replace(t.Path, m.Path, a.mode)
+		err := a.fs.Replace(src.Path, m.Path, a.mode)
 		var kept model.ErrBackupKept
 		if err != nil && !errors.As(err, &kept) {
 			return err
 		}
-		m.Size, m.ModTime, m.Summary, m.Duration = t.Size, t.ModTime, t.Summary, t.Duration
+		m.Size, m.ModTime, m.Summary, m.Duration = src.Size, src.ModTime, src.Summary, src.Duration
 		if _, uerr := a.lib.Upsert(m); uerr != nil {
 			return errors.Join(err, uerr)
 		}
 		if rerr := a.lib.Remove(t.ID); rerr != nil {
 			return errors.Join(err, rerr)
+		}
+		if src.Path != t.Path {
+			a.discardFLAC(t.Path)
 		}
 		refresh = m.MusicID
 		return err

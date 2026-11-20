@@ -23,6 +23,7 @@ func TestScanMasterFiltersNames(t *testing.T) {
 	put(t, filepath.Join(e.master, ".hidden.mp3"), 10)
 	put(t, filepath.Join(e.master, "c.txt"), 10)
 	put(t, filepath.Join(e.master, "d.mp3.part"), 10)
+	put(t, filepath.Join(e.master, "f.flac"), 10)       // FLAC only in an inbox
 	put(t, filepath.Join(e.master, "sub", "e.mp3"), 10) // master is flat
 	l := e.open()
 
@@ -37,6 +38,21 @@ func TestScanMasterFiltersNames(t *testing.T) {
 	}
 	if n := e.sink.count(isTracksChanged); n != 1 {
 		t.Errorf("TracksChanged events = %d, want 1", n)
+	}
+}
+
+func TestInboxIndexesFLAC(t *testing.T) {
+	e := newEnv(t)
+	path := filepath.Join(e.inbox, "song.FLAC")
+	put(t, path, 100)
+	put(t, filepath.Join(e.inbox, "song.flac.part"), 100)
+	l := e.open()
+
+	scan(t, l, l.inboxRoot())
+	scan(t, l, l.inboxRoot())
+	got := all(l)
+	if len(got) != 1 || got[0].Path != path || got[0].Role != model.Inbox {
+		t.Fatalf("got %+v, want only %s", got, path)
 	}
 }
 
