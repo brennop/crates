@@ -491,3 +491,19 @@ func TestClickOnRowSelectsIt(t *testing.T) {
 		}
 	}
 }
+
+func TestWithArtistDropsTracksWithNoArtist(t *testing.T) {
+	tracks := []model.Track{
+		{ID: 1, Summary: model.TagSummary{Artist: "A"}},
+		{ID: 2},
+		{ID: 3, Summary: model.TagSummary{Artist: "  "}},
+		{ID: 4, Summary: model.TagSummary{Artist: "B"}},
+	}
+	var got []model.TrackID
+	for _, tr := range withArtist(tracks) {
+		got = append(got, tr.ID)
+	}
+	if want := []model.TrackID{1, 4}; !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}

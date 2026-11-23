@@ -156,7 +156,7 @@ func (m *Library) Init() tea.Cmd {
 }
 
 // load queries the master (or inbox) tracks in the current sort order and
-// reads them in one go.
+// reads them in one go. Master tracks with no artist are left out.
 func (m *Library) load() tea.Cmd {
 	m.gen++
 	gen, ctx, a, field := m.gen, m.ctx, m.app, sortOrders[m.sortBy].field
@@ -169,8 +169,23 @@ func (m *Library) load() tea.Cmd {
 		if err != nil {
 			return libraryLoaded{gen: gen, err: err}
 		}
-		return libraryLoaded{gen: gen, tracks: a.Tracks(ids)}
+		tracks := a.Tracks(ids)
+		if role == model.Master {
+			tracks = withArtist(tracks)
+		}
+		return libraryLoaded{gen: gen, tracks: tracks}
 	}
+}
+
+// withArtist drops the tracks with no artist, which the master view hides.
+func withArtist(tracks []model.Track) []model.Track {
+	kept := tracks[:0]
+	for _, t := range tracks {
+		if strings.TrimSpace(t.Summary.Artist) != "" {
+			kept = append(kept, t)
+		}
+	}
+	return kept
 }
 
 func (m *Library) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
