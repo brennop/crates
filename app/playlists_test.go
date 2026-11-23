@@ -198,3 +198,176 @@ func TestAddToPlaylistAddsToMusic(t *testing.T) {
 		t.Fatalf("P1 = %v, want [%s]", got, mid)
 	}
 }
+
+func TestPlaylistChoices(t *testing.T) {
+	e, a, b := playlistSetup(t)
+	c, err := e.app.PlaylistChoices(a.ID)
+	if err != nil || c.Promotes || len(c.Playlists) != 1 || c.Playlists[0].ID != "P1" || !slices.Equal(c.Member, []string{"P1"}) {
+		t.Fatalf("choices of a = %+v, %v", c, err)
+	}
+	if c, err := e.app.PlaylistChoices(b.ID); err != nil || len(c.Member) != 0 {
+		t.Fatalf("choices of b = %+v, %v", c, err)
+	}
+
+	// A master track in Music whose ID is not attached yet: found by path.
+	tr := e.file(e.master, "c.mp3", tagged)
+	mid, err := e.music.Add(e.ctx, tr.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.music.AddPlaylist(model.Playlist{ID: "P2", Name: "Peak", Editable: true}, mid)
+	e.snapshot()
+	if c, err := e.app.PlaylistChoices(tr.ID); err != nil || !slices.Equal(c.Member, []string{"P2"}) {
+		t.Fatalf("choices of c = %+v, %v", c, err)
+	}
+
+	in := e.file(e.inbox, "i.mp3", tagged)
+	if c, err := e.app.PlaylistChoices(in.ID); err != nil || !c.Promotes || len(c.Member) != 0 || len(c.Playlists) != 2 {
+		t.Fatalf("choices of inbox = %+v, %v", c, err)
+	}
+	clash := e.file(e.inbox, "a.mp3", tagged)
+	var col model.ErrCollision
+	if _, err := e.app.PlaylistChoices(clash.ID); !errors.As(err, &col) || col.Existing != a.ID {
+		t.Fatalf("err = %v, want ErrCollision", err)
+	}
+	if n := len(e.music.Calls()); n != 5 { // the adds and snapshots of setup and this test
+		t.Errorf("%d Music calls", n)
+	}
+}
+
+func TestSetPlaylists(t *testing.T) {
+	e, a, _ := playlistSetup(t)
+	e.music.AddPlaylist(model.Playlist{ID: "P2", Name: "Peak", Editable: true})
+	e.snapshot()
+	promoted, err := e.app.SetPlaylists(e.ctx, a.ID, []string{"P2"})
+	if err != nil || promoted {
+		t.Fatalf("set = %v, %v", promoted, err)
+	}
+	adds, removes := e.music.CallsOf(music.OpPlAdd), e.music.CallsOf(music.OpPlRemove)
+	if len(adds) != 1 || adds[0].PlaylistID != "P2" || len(removes) != 1 || removes[0].PlaylistID != "P1" {
+		t.Fatalf("adds = %+v, removes = %+v", adds, removes)
+	}
+	if got := e.music.Members("P2"); !slices.Equal(got, []string{a.MusicID}) {
+		t.Fatalf("P2 = %v", got)
+	}
+	if got := e.music.Members("P1"); len(got) != 0 {
+		t.Fatalf("P1 = %v", got)
+	}
+
+	// The same set again is a no-op.
+	n := len(e.music.Calls())
+	if _, err := e.app.SetPlaylists(e.ctx, a.ID, []string{"P2"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(e.music.Calls()); got != n {
+		t.Errorf("%d Music calls for a no-op", got-n)
+	}
+}
+
+// A master track not in Music is added to it, then to the playlists.
+func TestSetPlaylistsAddsToMusic(t *testing.T) {
+	e, _, _ := playlistSetup(t)
+	tr := e.file(e.master, "c.mp3", tagged)
+	if _, err := e.app.SetPlaylists(e.ctx, tr.ID, []string{"P1"}); err != nil {
+		t.Fatal(err)
+	}
+	mid := e.get(tr.ID).MusicID
+	if mid == "" || !slices.Contains(e.music.Members("P1"), mid) {
+		t.Fatalf("MusicID %q, P1 = %v", mid, e.music.Members("P1"))
+	}
+}
+
+// An inbox track is promoted, in Music and in its playlists by the time
+// the call returns.
+func TestSetPlaylistsPromotes(t *testing.T) {
+	e, _, _ := playlistSetup(t)
+	in := e.file(e.inbox, "i.mp3", tagged)
+	promoted, err := e.app.SetPlaylists(e.ctx, in.ID, []string{"P1"})
+	if err != nil || !promoted {
+		t.Fatalf("set = %v, %v", promoted, err)
+	}
+	tr := e.get(in.ID)
+	if tr.Role != model.Master || tr.MusicID == "" {
+		t.Fatalf("track = %+v", tr)
+	}
+	if !slices.Contains(e.music.Members("P1"), tr.MusicID) {
+		t.Fatalf("P1 = %v", e.music.Members("P1"))
+	}
+}
+
+func TestSetPlaylistsCollisionChangesNothing(t *testing.T) {
+	e, a, _ := playlistSetup(t)
+	clash := e.file(e.inbox, "a.mp3", tagged)
+	n := len(e.music.Calls())
+	promoted, err := e.app.SetPlaylists(e.ctx, clash.ID, []string{"P1"})
+	var col model.ErrCollision
+	if !errors.As(err, &col) || col.Existing != a.ID || promoted {
+		t.Fatalf("set = %v, %v", promoted, err)
+	}
+	if e.get(clash.ID).Role != model.Inbox || !exists(clash.Path) {
+		t.Error("the inbox track moved")
+	}
+	if got := len(e.music.Calls()); got != n {
+		t.Errorf("%d Music calls", got-n)
+	}
+}
+
+// With Music down after the promote, the call says it promoted and why the
+// rest failed, and a later reconcile pass still adds the track to Music.
+func TestSetPlaylistsMusicDownAfterPromote(t *testing.T) {
+	e, _, _ := playlistSetup(t)
+	in := e.file(e.inbox, "i.mp3", tagged)
+	e.music.SetRunning(false)
+	promoted, err := e.app.SetPlaylists(e.ctx, in.ID, []string{"P1"})
+	if !promoted || !errors.As(err, new(model.ErrMusicUnavailable)) {
+		t.Fatalf("set = %v, %v", promoted, err)
+	}
+	if e.get(in.ID).Role != model.Master {
+		t.Fatal("not promoted")
+	}
+	e.music.SetRunning(true)
+	e.app.reconcile(e.ctx)
+	if e.get(in.ID).MusicID == "" {
+		t.Fatal("reconcile did not add the promoted track")
+	}
+}
+
+// addOne uses the snapshot's entry for a track Music already holds.
+func TestAddOneUsesSnapshot(t *testing.T) {
+	e := newEnv(t)
+	tr := e.file(e.master, "a.mp3", tagged)
+	mid, err := e.music.Add(e.ctx, tr.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.snapshot()
+	if hold := e.app.addOne(e.ctx, tr.ID); hold {
+		t.Fatal("hold")
+	}
+	if n := len(e.music.CallsOf(music.OpAdd)); n != 1 {
+		t.Errorf("%d adds, want only the test's", n)
+	}
+	if got := e.get(tr.ID).MusicID; got != mid {
+		t.Errorf("MusicID = %q, want %q", got, mid)
+	}
+}
+
+// After an add finds the copy setting on, a playlist add adds nothing more
+// to Music.
+func TestPlaylistAddHonorsLatch(t *testing.T) {
+	e, _, _ := playlistSetup(t)
+	x := e.file(e.master, "x.mp3", tagged)
+	y := e.file(e.master, "y.mp3", tagged)
+	e.music.SetCopySetting(true)
+	if err := e.app.AddToPlaylist(e.ctx, []model.TrackID{x.ID}, "P1"); !errors.As(err, new(model.ErrCopySettingOn)) {
+		t.Fatalf("err = %v", err)
+	}
+	e.music.SetCopySetting(false)
+	n := len(e.music.CallsOf(music.OpAdd))
+	if _, err := e.app.SetPlaylists(e.ctx, y.ID, []string{"P1"}); !errors.Is(err, ErrAddsHeld) {
+		t.Fatalf("err = %v", err)
+	}
+	if got := len(e.music.CallsOf(music.OpAdd)); got != n {
+		t.Errorf("%d adds after the latch", got-n)
+	}
+}

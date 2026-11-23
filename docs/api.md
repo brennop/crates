@@ -102,12 +102,16 @@ Writing the playing track is safe: if mpv then fails to read it, the app reloads
 
 | Command | Result | Errors | Events after |
 | --- | --- | --- | --- |
+| `PlaylistChoices(a, id)` | `PlaylistChoicesResult{ID, Choices, Err}` | `ErrUnknownTrack`; for an inbox track, what `CheckPromote` gives (`ErrMissingTags`, `ErrCollision`) | — |
+| `SetPlaylists(ctx, a, id, want)` | `SetPlaylistsResult{ID, Promoted, Err}` | the promote's errors (`ErrCollision`, `ErrMissingTags`, file errors), `ErrUnknownPlaylist`, `ErrNotEditable`, `ErrUnknownTrack`, `ErrVerifyFailed`, `app.ErrAddsHeld`, Music errors | `TracksChanged` if promoted; `PlaylistsChanged` per write |
 | `Playlists(a)` | `PlaylistsResult{Playlists}` | — | — |
 | `Memberships(a, id)` | `MembershipsResult{ID, Playlists, Err}` | `ErrUnknownTrack` | — |
 | `AddToPlaylist(ctx, a, ids, playlistID)` | `AddToPlaylistResult{IDs, PlaylistID, Err}` | `ErrUnknownPlaylist`, `ErrNotEditable`, `ErrNotInMusic`, `ErrUnknownTrack`, `ErrVerifyFailed`, Music errors | `PlaylistsChanged` |
 | `RemoveFromPlaylist(ctx, a, ids, playlistID)` | `RemoveFromPlaylistResult{IDs, PlaylistID, Err}` | as `AddToPlaylist` | `PlaylistsChanged` |
 
-`AddToPlaylist` adds a master track that is not in Music to Music first; `ErrNotInMusic` is left for inbox tracks (promote them instead) and for removes. `Memberships` finds a master track's entry by path when its Music ID is not attached yet.
+**A playlist editor uses the first two calls.** `PlaylistChoices` reads the snapshot (no Music call): `Choices.Playlists` are the editable playlists in Music's order, `Choices.Member` the IDs of those that hold the track now, and `Choices.Promotes` says saving promotes the track (an inbox track). An inbox track that cannot be promoted gets the error instead, so it is refused before anything is picked. Show the boxes, let the user toggle them, then send `SetPlaylists` with the checked IDs once, when the editor closes. It makes the track a member of exactly `want` among the editable playlists: an inbox track with a non-empty `want` is promoted first (a failed promote changes nothing), the track is added to Music if it has no entry, then one add or remove is made per difference, stopping at the first error. `Promoted` is true once the promote is done, even when a later step fails; the reconciler still adds the promoted track to Music then. Keep the cursor's row as for `Promote` when `Choices.Promotes`. The editor needs no role, Music ID or `Editable` checks of its own, and `PlaylistsChanged` need not touch it.
+
+`Memberships`, `AddToPlaylist` and `RemoveFromPlaylist` act on one playlist at a time. `AddToPlaylist` adds a master track that is not in Music to Music first; `ErrNotInMusic` is left for inbox tracks (promote them instead) and for removes. `Memberships` finds a master track's entry by path when its Music ID is not attached yet.
 
 Both read the last snapshot; nothing is shown until the first `Refresh` / `FocusGained`. Tracks already in the playlist are skipped on add. After a failed write the app re-reads the snapshot, so `PlaylistsChanged` follows the error too.
 
@@ -139,7 +143,7 @@ Both read the last snapshot; nothing is shown until the first `Refresh` / `Focus
 | `CancelImport(a)` | `CancelImportResult{}` | — | — |
 | `DeadEntries(a)` | `DeadEntriesResult{Entries}` | — | — |
 
-Music errors anywhere above are `ErrMusicUnavailable` (not running, autolaunch off), `ErrAutomationDenied` (the Automation permission), `ErrCopySettingOn` (Music copied a file into its Media folder) and `music.ErrDisabled` (`[music] enabled = false`).
+Music errors anywhere above are `ErrMusicUnavailable` (not running, autolaunch off), `ErrAutomationDenied` (the Automation permission), `ErrCopySettingOn` (Music copied a file into its Media folder), `app.ErrAddsHeld` (a later add after that, until restart) and `music.ErrDisabled` (`[music] enabled = false`).
 
 ### Analysis
 

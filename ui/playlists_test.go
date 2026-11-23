@@ -39,6 +39,29 @@ func libraryWith(t *testing.T, e *env) *Library {
 	return m
 }
 
+// openPlaylists presses p and feeds back the choices, as the program would.
+func openPlaylists(t *testing.T, m *Library) {
+	t.Helper()
+	msgs := feed(t, m, key("p"))
+	r, ok := find[PlaylistChoicesResult](msgs)
+	if !ok {
+		t.Fatalf("p read no choices: %v", msgs)
+	}
+	if msgs := feed(t, m, r); len(msgs) != 0 {
+		t.Fatalf("opening wrote: %v", msgs)
+	}
+}
+
+// closePlaylists presses esc and returns the save the dialog sent, if any.
+func closePlaylists(t *testing.T, m *Library) (SetPlaylistsResult, bool) {
+	t.Helper()
+	msgs := feed(t, m, key("esc"))
+	if m.dialog != nil {
+		t.Fatal("esc did not close the dialog")
+	}
+	return find[SetPlaylistsResult](msgs)
+}
+
 func TestPlaylistDialog(t *testing.T) {
 	e := newEnv(t)
 	a := e.inMusic(e.file(e.master, "a.mp3"))
@@ -48,12 +71,10 @@ func TestPlaylistDialog(t *testing.T) {
 	noErr(t, "refresh", run[RefreshResult](t, Refresh(e.ctx, e.app)).Err)
 	m := libraryWith(t, e)
 
-	msgs := feed(t, m, key("p"))
-	loaded, ok := find[playlistDialogLoaded](msgs)
-	if m.dialog == nil || !ok {
-		t.Fatalf("p did not open and load the dialog: %v", msgs)
+	openPlaylists(t, m)
+	if m.dialog == nil {
+		t.Fatal("p did not open the dialog")
 	}
-	feed(t, m, loaded)
 	view := m.View().Content
 	for _, want := range []string{"Playlists · Artist – Title", "[x] Warmup", "[ ] Peak", "space toggle"} {
 		if !strings.Contains(view, want) {
@@ -67,68 +88,66 @@ func TestPlaylistDialog(t *testing.T) {
 	for _, it := range m.dialog.list.Items() {
 		order = append(order, it.FilterValue())
 	}
-	peak := slices.Index(order, "Peak")
+	peak, warmup := slices.Index(order, "Peak"), slices.Index(order, "Warmup")
 
-	// Move to Peak and toggle it on; space must not pause.
-	for range peak {
-		feed(t, m, key("down"))
+	// Toggle Peak on and Warmup off; space must not pause, and nothing is
+	// written yet.
+	feed(t, m, key("down"))
+	if m.dialog.list.Index() != 1 {
+		t.Fatal("down did not move")
 	}
-	msgs = feed(t, m, key("space"))
-	if _, ok := find[TogglePauseResult](msgs); ok {
-		t.Fatal("space paused playback with the dialog open")
+	for _, i := range []int{peak, warmup} {
+		m.dialog.list.Select(i)
+		if msgs := feed(t, m, key("space")); len(msgs) != 0 {
+			t.Fatalf("toggle sent %v", msgs)
+		}
 	}
-	if !strings.Contains(m.View().Content, "[…] Peak") {
-		t.Error("busy row is not marked")
+	view = m.View().Content
+	if !strings.Contains(view, "[x] Peak") || !strings.Contains(view, "[ ] Warmup") || !strings.Contains(view, "esc save") {
+		t.Errorf("toggles not shown:\n%s", view)
 	}
-	add, ok := find[AddToPlaylistResult](msgs)
-	if !ok || add.Err != nil {
-		t.Fatalf("add = %+v, %v", add, ok)
+	if n := len(e.music.CallsOf(music.OpPlAdd)) + len(e.music.CallsOf(music.OpPlRemove)); n != 0 {
+		t.Fatalf("%d writes before closing", n)
 	}
-	feed(t, m, add)
-	if !slices.Contains(e.music.Members("p2"), a.MusicID) {
-		t.Fatalf("p2 members = %v, want %s", e.music.Members("p2"), a.MusicID)
+
+	// PlaylistsChanged leaves the picks alone.
+	if cmd := m.handleEvent(events.PlaylistsChanged{}); cmd != nil {
+		t.Fatal("PlaylistsChanged sent a command")
 	}
 	if !strings.Contains(m.View().Content, "[x] Peak") {
-		t.Error("Peak is not checked after the add")
+		t.Error("PlaylistsChanged reset the picks")
 	}
 
-	// PlaylistsChanged reloads the dialog.
-	msgs = feed(t, m, events.PlaylistsChanged{})
-	reload, ok := find[playlistDialogLoaded](msgs)
-	if !ok {
-		t.Fatal("PlaylistsChanged did not reload the dialog")
+	// esc saves the picks in one call.
+	res, ok := closePlaylists(t, m)
+	if !ok || res.Err != nil || res.Promoted || res.ID != a.ID {
+		t.Fatalf("save = %+v, %v", res, ok)
 	}
-	feed(t, m, reload)
-
-	// Toggle it off.
-	rm, ok := find[RemoveFromPlaylistResult](feed(t, m, key("space")))
-	if !ok || rm.Err != nil {
-		t.Fatalf("remove = %+v, %v", rm, ok)
-	}
-	feed(t, m, rm)
-	if slices.Contains(e.music.Members("p2"), a.MusicID) {
-		t.Fatalf("p2 still holds the track: %v", e.music.Members("p2"))
-	}
-	if !strings.Contains(m.View().Content, "[ ] Peak") {
-		t.Error("Peak is still checked after the remove")
+	feed(t, m, res)
+	if !slices.Equal(e.music.Members("p2"), []string{a.MusicID}) || len(e.music.Members("p1")) != 0 {
+		t.Fatalf("p1 %v, p2 %v", e.music.Members("p1"), e.music.Members("p2"))
 	}
 
-	// A failed write reverts the box and shows the error.
+	// Picks that end where they started save nothing.
+	openPlaylists(t, m)
+	feed(t, m, key("space"))
+	feed(t, m, key("space"))
+	if _, ok := closePlaylists(t, m); ok {
+		t.Error("an unchanged dialog saved")
+	}
+
+	// A failed save shows in the status line.
 	e.music.Fail(music.OpPlAdd, errors.New("boom"))
-	add, ok = find[AddToPlaylistResult](feed(t, m, key("space")))
-	if !ok || add.Err == nil {
-		t.Fatalf("failing add = %+v, %v", add, ok)
+	openPlaylists(t, m)
+	m.dialog.list.Select(warmup)
+	feed(t, m, key("space"))
+	res, ok = closePlaylists(t, m)
+	if !ok || res.Err == nil {
+		t.Fatalf("failing save = %+v, %v", res, ok)
 	}
-	feed(t, m, add)
-	view = m.View().Content
-	if !strings.Contains(view, "[ ] Peak") || !strings.Contains(view, "boom") {
-		t.Errorf("failed add not reverted or not reported:\n%s", view)
-	}
-
-	// esc closes it.
-	feed(t, m, key("esc"))
-	if m.dialog != nil || strings.Contains(m.View().Content, "Playlists ·") {
-		t.Fatal("esc did not close the dialog")
+	feed(t, m, res)
+	if !strings.Contains(m.status, "boom") {
+		t.Errorf("status = %q", m.status)
 	}
 }
 
@@ -140,8 +159,7 @@ func TestPlaylistDialogFilter(t *testing.T) {
 	}
 	noErr(t, "refresh", run[RefreshResult](t, Refresh(e.ctx, e.app)).Err)
 	m := libraryWith(t, e)
-	loaded, _ := find[playlistDialogLoaded](feed(t, m, key("p")))
-	feed(t, m, loaded)
+	openPlaylists(t, m)
 
 	// Typing the filter must not close the dialog on p or q.
 	for _, k := range []string{"/", "p", "e", "a"} {
@@ -158,23 +176,22 @@ func TestPlaylistDialogFilter(t *testing.T) {
 		t.Fatalf("filter not applied:\n%s", view)
 	}
 	feed(t, m, tea.KeyPressMsg{Code: tea.KeyEnter}) // accept the filter
-	add, ok := find[AddToPlaylistResult](feed(t, m, key("space")))
-	if !ok || add.PlaylistID != "Peak" {
-		t.Fatalf("space on the filtered row = %+v, %v", add, ok)
-	}
-	feed(t, m, add)
-	if !slices.Contains(e.music.Members("Peak"), a.MusicID) {
-		t.Fatal("track not added to Peak")
+	feed(t, m, key("space"))
+	if !slices.Equal(m.dialog.chosen(), []string{"Peak"}) {
+		t.Fatalf("space on the filtered row picked %v", m.dialog.chosen())
 	}
 
-	// esc clears the filter first, then closes.
+	// esc clears the filter first, then closes and saves.
 	feed(t, m, key("esc"))
 	if m.dialog == nil || !strings.Contains(m.View().Content, "Warmup") {
 		t.Fatal("esc did not just clear the filter")
 	}
-	feed(t, m, key("esc"))
-	if m.dialog != nil {
-		t.Fatal("second esc did not close the dialog")
+	res, ok := closePlaylists(t, m)
+	if !ok || res.Err != nil {
+		t.Fatalf("save = %+v, %v", res, ok)
+	}
+	if !slices.Contains(e.music.Members("Peak"), a.MusicID) {
+		t.Fatal("track not added to Peak")
 	}
 }
 
@@ -182,29 +199,29 @@ func TestPlaylistDialogQClosesNotQuits(t *testing.T) {
 	e := newEnv(t)
 	e.inMusic(e.file(e.master, "a.mp3"))
 	m := libraryWith(t, e)
-	feed(t, m, key("p"))
+	openPlaylists(t, m)
 	_, cmd := m.Update(key("q"))
 	if m.dialog != nil || cmd != nil {
 		t.Fatalf("q: dialog %v, cmd %v; want closed and no quit", m.dialog, cmd)
 	}
 }
 
-// p on a master track not in Music opens the dialog like any other; a
-// toggle adds the track to Music and then to the playlist.
+// p on a master track not in Music opens the dialog like any other; saving
+// adds the track to Music and then to the playlist.
 func TestPlaylistDialogTrackNotInMusic(t *testing.T) {
 	e := newEnv(t)
 	tr := e.file(e.master, "a.mp3")
 	e.music.AddPlaylist(model.Playlist{ID: "p1", Name: "Warmup", Editable: true})
 	noErr(t, "refresh", run[RefreshResult](t, Refresh(e.ctx, e.app)).Err)
 	m := libraryWith(t, e)
-	loaded, ok := find[playlistDialogLoaded](feed(t, m, key("p")))
-	if m.dialog == nil || !ok {
+	openPlaylists(t, m)
+	if m.dialog == nil {
 		t.Fatalf("p did not open the dialog (status %q)", m.status)
 	}
-	feed(t, m, loaded)
-	add, ok := find[AddToPlaylistResult](feed(t, m, key("space")))
-	if !ok || add.Err != nil {
-		t.Fatalf("add = %+v, %v", add, ok)
+	feed(t, m, key("space"))
+	res, ok := closePlaylists(t, m)
+	if !ok || res.Err != nil {
+		t.Fatalf("save = %+v, %v", res, ok)
 	}
 	mid := e.lib.Get(tr.ID)[0].MusicID
 	if mid == "" || !slices.Equal(e.music.Members("p1"), []string{mid}) {
@@ -216,28 +233,33 @@ func TestPlaylistDialogEmpty(t *testing.T) {
 	e := newEnv(t)
 	e.inMusic(e.file(e.master, "a.mp3"))
 	m := libraryWith(t, e)
-	loaded, _ := find[playlistDialogLoaded](feed(t, m, key("p")))
-	feed(t, m, loaded)
+	openPlaylists(t, m)
 	if v := m.View().Content; !strings.Contains(v, "No editable playlists in Music.") {
 		t.Errorf("view:\n%s", v)
 	}
 }
 
+// Closing the dialog on an inbox track with playlists picked promotes it
+// and adds it to them, in one call.
 func TestPlaylistDialogPromotesInboxTrack(t *testing.T) {
 	e := newEnv(t)
 	e.music.AddPlaylist(model.Playlist{ID: "p1", Name: "Warmup", Editable: true})
 	e.music.AddPlaylist(model.Playlist{ID: "p2", Name: "Peak", Editable: true})
 	noErr(t, "refresh", run[RefreshResult](t, Refresh(e.ctx, e.app)).Err)
 	c := e.file(e.inbox, "c.mp3")
+	d := e.file(e.inbox, "d.mp3")
 	m := libraryWith(t, e)
 	feed(t, m, key("i"))
 	reload(t, m)
+	m.setCursor(slices.IndexFunc(m.tracks, func(t model.Track) bool { return t.ID == c.ID }))
 
-	loaded, ok := find[playlistDialogLoaded](feed(t, m, key("p")))
-	if m.dialog == nil || !ok {
+	openPlaylists(t, m)
+	if m.dialog == nil {
 		t.Fatal("p did not open the dialog on an inbox track")
 	}
-	feed(t, m, loaded)
+	if strings.Contains(m.View().Content, "esc promote") {
+		t.Error("esc says promote before anything is picked")
+	}
 	feed(t, m, key("down")) // Peak
 	if msgs := feed(t, m, key("space")); len(msgs) != 0 {
 		t.Fatalf("toggle on an inbox track wrote: %v", msgs)
@@ -245,31 +267,23 @@ func TestPlaylistDialogPromotesInboxTrack(t *testing.T) {
 	if !strings.Contains(m.View().Content, "esc promote") {
 		t.Errorf("hints do not say esc promotes:\n%s", m.View().Content)
 	}
-	// A playlist reload keeps the pick.
-	feed(t, m, find2[playlistDialogLoaded](t, exec(m.dialog.load(e.app))))
 
-	res, ok := find[PromoteResult](feed(t, m, key("esc")))
-	if m.dialog != nil || !ok || !slices.Equal(res.Summary.Promoted, []model.TrackID{c.ID}) {
-		t.Fatalf("esc: dialog %v, promote %+v", m.dialog, res)
+	res, ok := closePlaylists(t, m)
+	if !ok || res.Err != nil || !res.Promoted || res.ID != c.ID {
+		t.Fatalf("save = %+v, %v", res, ok)
 	}
 	feed(t, m, res)
-
-	// The reconciler (not running here) adds the track to Music; the
-	// TracksChanged that carries its Music ID sends the playlist add.
-	if msgs := exec(m.handleEvent(events.TracksChanged{Tracks: e.app.Tracks([]model.TrackID{c.ID})})); len(msgs) != 1 {
-		t.Fatalf("before the Music ID: %v, want only the reload", msgs)
-	}
-	tr := e.inMusic(e.app.Tracks([]model.TrackID{c.ID})[0])
-	add, ok := find[AddToPlaylistResult](exec(m.handleEvent(events.TracksChanged{Tracks: []model.Track{tr}})))
-	if !ok || add.Err != nil || add.PlaylistID != "p2" {
-		t.Fatalf("add = %+v, %v", add, ok)
+	tr := e.app.Tracks([]model.TrackID{c.ID})[0]
+	if tr.Role != model.Master || tr.MusicID == "" {
+		t.Fatalf("track = %+v", tr)
 	}
 	if !slices.Equal(e.music.Members("p2"), []string{tr.MusicID}) || len(e.music.Members("p1")) != 0 {
 		t.Errorf("members p1 %v, p2 %v", e.music.Members("p1"), e.music.Members("p2"))
 	}
-	// A second TracksChanged adds nothing again.
-	if _, ok := find[AddToPlaylistResult](exec(m.handleEvent(events.TracksChanged{Tracks: []model.Track{tr}}))); ok {
-		t.Error("added twice")
+	// The cursor keeps its row: it lands on the track that followed.
+	reload(t, m)
+	if m.selected() != d.ID {
+		t.Errorf("selected %d, want %d", m.selected(), d.ID)
 	}
 }
 
@@ -282,6 +296,7 @@ func find2[T any](t *testing.T, msgs []tea.Msg) T {
 	return v
 }
 
+// p on an inbox track that cannot be promoted only sets the status line.
 func TestPlaylistDialogRefusesUnpromotable(t *testing.T) {
 	e := newEnv(t)
 	e.file(e.master, "taken.mp3")
@@ -289,7 +304,11 @@ func TestPlaylistDialogRefusesUnpromotable(t *testing.T) {
 	m := libraryWith(t, e)
 	feed(t, m, key("i"))
 	reload(t, m)
-	if msgs := feed(t, m, key("p")); len(msgs) != 0 || m.dialog != nil {
+	r, ok := find[PlaylistChoicesResult](feed(t, m, key("p")))
+	if !ok {
+		t.Fatal("p read no choices")
+	}
+	if msgs := feed(t, m, r); len(msgs) != 0 || m.dialog != nil {
 		t.Fatalf("p on a collision opened the dialog: %v", msgs)
 	}
 	if !strings.Contains(m.status, "already exists in master") {

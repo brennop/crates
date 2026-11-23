@@ -8,7 +8,6 @@ import (
 
 	"github.com/brennop/crates/events"
 	"github.com/brennop/crates/model"
-	"github.com/brennop/crates/pathnorm"
 )
 
 // ErrUnknownPlaylist: no playlist with that ID in the snapshot.
@@ -28,7 +27,7 @@ func (a *App) Memberships(id model.TrackID) ([]model.Playlist, error) {
 	if err != nil {
 		return nil, err
 	}
-	mid := a.musicID(t)
+	mid := a.knownMusicID(t)
 	if mid == "" {
 		return nil, nil
 	}
@@ -37,47 +36,127 @@ func (a *App) Memberships(id model.TrackID) ([]model.Playlist, error) {
 	return a.snap.Memberships(mid), nil
 }
 
-// musicID returns track t's Music ID. A master track whose ID is not
-// attached yet (no reconcile pass has matched it since launch) takes it
-// from the snapshot by path. "" means Music has no entry for it.
-func (a *App) musicID(t model.Track) string {
-	if t.MusicID != "" || t.Role != model.Master {
-		return t.MusicID
+// PlaylistChoices is what a playlist editor shows for one track.
+type PlaylistChoices struct {
+	Playlists []model.Playlist // editable only, in Music's order
+	Member    []string         // IDs of the playlists that hold the track now
+	Promotes  bool             // saving promotes the track (an inbox track)
+}
+
+// PlaylistChoices reads the snapshot; it makes no Music call. For an inbox
+// track it returns CheckPromote's error, so a track that cannot be promoted
+// is refused before anything is picked.
+func (a *App) PlaylistChoices(id model.TrackID) (PlaylistChoices, error) {
+	t, err := a.track(id)
+	if err != nil {
+		return PlaylistChoices{}, err
 	}
-	cs := a.lib.MasterCaseSensitive()
-	key := pathnorm.Key(t.Path, cs)
+	var c PlaylistChoices
+	if t.Role == model.Inbox {
+		if err := a.CheckPromote(id); err != nil {
+			return PlaylistChoices{}, err
+		}
+		c.Promotes = true
+	}
+	mid := a.knownMusicID(t)
 	a.mmu.Lock()
 	defer a.mmu.Unlock()
-	if mid, ok := a.snap.Tracks[t.Path]; ok {
-		return mid
-	}
-	for p, mid := range a.snap.Tracks {
-		if pathnorm.Key(p, cs) == key {
-			return mid
+	for _, p := range a.snap.Playlists {
+		if !p.Editable {
+			continue
+		}
+		c.Playlists = append(c.Playlists, p)
+		if mid != "" && slices.Contains(a.snap.Members[p.ID], mid) {
+			c.Member = append(c.Member, p.ID)
 		}
 	}
-	return ""
+	return c, nil
+}
+
+// SetPlaylists makes track id a member of exactly the playlists want, among
+// the editable ones. An inbox track with a non-empty want is promoted first
+// (Promote's steps, so the reconciler gets it too), and a failed promote
+// changes nothing. Then the track is got into Music, and one add or remove
+// is made per difference, stopping at the first error. promoted is true
+// once the promote is done, even when a later step fails.
+func (a *App) SetPlaylists(ctx context.Context, id model.TrackID, want []string) (promoted bool, err error) {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	t, err := a.track(id)
+	if err != nil {
+		return false, err
+	}
+	if t.Role == model.Inbox {
+		if len(want) == 0 {
+			return false, nil
+		}
+		if err := a.promote(ctx, id); err != nil {
+			return false, err
+		}
+		promoted = true
+		if t, err = a.track(id); err != nil { // its path changed
+			return promoted, err
+		}
+	}
+
+	mid := a.knownMusicID(t)
+	var adds, removes []string
+	a.mmu.Lock()
+	for _, pid := range want {
+		if mid == "" || !slices.Contains(a.snap.Members[pid], mid) {
+			adds = append(adds, pid)
+		}
+	}
+	if mid != "" {
+		for _, p := range a.snap.Playlists {
+			if p.Editable && !slices.Contains(want, p.ID) && slices.Contains(a.snap.Members[p.ID], mid) {
+				removes = append(removes, p.ID)
+			}
+		}
+	}
+	a.mmu.Unlock()
+	if len(adds) > 0 {
+		if _, err := a.inMusic(ctx, t); err != nil {
+			return promoted, err
+		}
+	}
+	ids := []model.TrackID{id}
+	for _, pid := range adds {
+		if err := a.editPlaylistLocked(ctx, ids, pid, true); err != nil {
+			return promoted, err
+		}
+	}
+	for _, pid := range removes {
+		if err := a.editPlaylistLocked(ctx, ids, pid, false); err != nil {
+			return promoted, err
+		}
+	}
+	return promoted, nil
 }
 
 // AddToPlaylist adds tracks to a playlist, skipping ones already in it.
 func (a *App) AddToPlaylist(ctx context.Context, ids []model.TrackID, playlistID string) error {
-	return a.editPlaylist(ctx, ids, playlistID, true)
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
+	return a.editPlaylistLocked(ctx, ids, playlistID, true)
 }
 
 // RemoveFromPlaylist removes tracks from a playlist.
 func (a *App) RemoveFromPlaylist(ctx context.Context, ids []model.TrackID, playlistID string) error {
-	return a.editPlaylist(ctx, ids, playlistID, false)
-}
-
-// editPlaylist checks that the playlist is editable, writes, then patches
-// the snapshot with the membership Music read back. A failed write
-// refreshes the snapshot instead. On add, a master track that is not in
-// Music yet is added to it first (add is idempotent, so a track the
-// reconciler has not matched yet just gets its ID).
-func (a *App) editPlaylist(ctx context.Context, ids []model.TrackID, playlistID string, add bool) error {
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
+	return a.editPlaylistLocked(ctx, ids, playlistID, false)
+}
 
+// editPlaylistLocked checks that the playlist is editable, writes, then
+// patches the snapshot with the membership Music read back. A failed write
+// refreshes the snapshot instead. On add, a track is got into Music first
+// (inMusic); on remove, a track Music has no entry for is an error. It is
+// the one playlist write. Callers hold opMu.
+func (a *App) editPlaylistLocked(ctx context.Context, ids []model.TrackID, playlistID string, add bool) error {
 	a.mmu.Lock()
 	p, ok := a.snap.Playlist(playlistID)
 	members := slices.Clone(a.snap.Members[playlistID])
@@ -95,17 +174,18 @@ func (a *App) editPlaylist(ctx context.Context, ids []model.TrackID, playlistID 
 		if err != nil {
 			return err
 		}
-		mid := a.musicID(t)
-		switch {
-		case mid != "" && t.MusicID == "":
-			a.storeMusicID(t, mid)
-		case mid == "" && add && t.Role == model.Master:
-			if mid, err = a.music.Add(ctx, t.Path); err != nil {
+		var mid string
+		if add {
+			if mid, err = a.inMusic(ctx, t); err != nil {
 				return err
 			}
-			a.storeMusicID(t, mid)
-		case mid == "":
-			return model.ErrNotInMusic{ID: id}
+		} else {
+			if mid = a.knownMusicID(t); mid == "" {
+				return model.ErrNotInMusic{ID: id}
+			}
+			if t.MusicID == "" {
+				a.storeMusicID(t, mid)
+			}
 		}
 		if slices.Contains(musicIDs, mid) {
 			continue

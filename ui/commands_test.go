@@ -286,6 +286,17 @@ func TestPlaylistCommands(t *testing.T) {
 	if !errors.Is(bad.Err, app.ErrUnknownPlaylist) {
 		t.Errorf("unknown playlist: err = %v", bad.Err)
 	}
+
+	set := run[SetPlaylistsResult](t, SetPlaylists(e.ctx, e.app, a.ID, []string{"p1"}))
+	noErr(t, "set", set.Err)
+	if set.ID != a.ID || set.Promoted {
+		t.Errorf("set = %+v", set)
+	}
+	c := run[PlaylistChoicesResult](t, PlaylistChoices(e.app, a.ID))
+	noErr(t, "choices", c.Err)
+	if c.ID != a.ID || !slices.Equal(c.Choices.Member, []string{"p1"}) || c.Choices.Promotes {
+		t.Errorf("choices = %+v", c)
+	}
 }
 
 func TestPlaybackCommands(t *testing.T) {

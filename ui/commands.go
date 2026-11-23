@@ -129,6 +129,32 @@ func Memberships(a *app.App, id model.TrackID) tea.Cmd {
 	}
 }
 
+type PlaylistChoicesResult struct {
+	ID      model.TrackID
+	Choices app.PlaylistChoices
+	Err     error
+}
+
+func PlaylistChoices(a *app.App, id model.TrackID) tea.Cmd {
+	return func() tea.Msg {
+		c, err := a.PlaylistChoices(id)
+		return PlaylistChoicesResult{ID: id, Choices: c, Err: err}
+	}
+}
+
+type SetPlaylistsResult struct {
+	ID       model.TrackID
+	Promoted bool
+	Err      error
+}
+
+func SetPlaylists(ctx context.Context, a *app.App, id model.TrackID, want []string) tea.Cmd {
+	return func() tea.Msg {
+		promoted, err := a.SetPlaylists(ctx, id, want)
+		return SetPlaylistsResult{ID: id, Promoted: promoted, Err: err}
+	}
+}
+
 type AddToPlaylistResult struct {
 	IDs        []model.TrackID
 	PlaylistID string

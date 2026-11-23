@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"context"
 	"fmt"
 	"io"
 
@@ -14,23 +13,20 @@ import (
 	"github.com/brennop/crates/model"
 )
 
-// playlistDialog lists Music's editable playlists with a checkbox each for
-// one track. Toggling a box adds the track to that playlist or removes it.
-// For an inbox track (promote set) toggling writes nothing: the boxes are
-// the playlists to add the track to once closing promotes it (see chosen).
-// The rows are a list.Model, which brings paging and / to filter by name.
+// playlistDialog edits the set of Music's editable playlists one track is
+// in, with a checkbox each. Toggling only flips a box; closing the dialog
+// saves the picks in one SetPlaylists call, which also promotes an inbox
+// track. The rows are a list.Model, which brings paging and / to filter by
+// name.
 type playlistDialog struct {
-	id      model.TrackID
-	name    string // "artist – title", for the box title
-	promote bool   // an inbox track: boxes are only collected
+	id       model.TrackID
+	name     string // "artist – title", for the box title
+	promotes bool   // saving promotes the track; only labels esc
 
-	loading bool
-	gen     uint64 // latest load; older results are dropped
-	list    list.Model
-	member  map[string]bool // playlist ID → track is in it
-	busy    map[string]bool // playlist ID → write in flight
-	err     string
-	inner   int // box width inside border and padding; see layout
+	list   list.Model
+	from   []string        // playlist IDs that held the track on open
+	picked map[string]bool // playlist ID → checked
+	inner  int             // box width inside border and padding; see layout
 }
 
 // playlistItem is one row of the dialog's list.
@@ -38,25 +34,22 @@ type playlistItem model.Playlist
 
 func (p playlistItem) FilterValue() string { return p.Name }
 
-// playlistDialogLoaded carries the playlists and the track's memberships,
-// read together.
-type playlistDialogLoaded struct {
-	gen       uint64
-	id        model.TrackID
-	playlists []model.Playlist
-	members   []model.Playlist
-	err       error
-}
-
-func newPlaylistDialog(t model.Track) *playlistDialog {
+func newPlaylistDialog(t model.Track, c app.PlaylistChoices) *playlistDialog {
 	d := &playlistDialog{
-		id:      t.ID,
-		name:    trackName(t),
-		loading: true,
-		member:  map[string]bool{},
-		busy:    map[string]bool{},
+		id:       t.ID,
+		name:     trackName(t),
+		promotes: c.Promotes,
+		from:     c.Member,
+		picked:   map[string]bool{},
 	}
-	l := list.New(nil, playlistDelegate{d}, 0, 0)
+	for _, pid := range c.Member {
+		d.picked[pid] = true
+	}
+	items := make([]list.Item, len(c.Playlists))
+	for i, p := range c.Playlists {
+		items[i] = playlistItem(p)
+	}
+	l := list.New(items, playlistDelegate{d}, 0, 0)
 	l.SetShowTitle(false)
 	l.SetShowFilter(false) // view draws the filter line itself, under the box title
 	l.SetShowStatusBar(false)
@@ -82,10 +75,7 @@ func (pd playlistDelegate) Render(w io.Writer, m list.Model, index int, item lis
 		return
 	}
 	box := "[ ]"
-	switch {
-	case pd.d.busy[p.ID]:
-		box = "[…]"
-	case pd.d.member[p.ID]:
+	if pd.d.picked[p.ID] {
 		box = "[x]"
 	}
 	// The selected row styles every run with its background, so a run's
@@ -99,62 +89,18 @@ func (pd playlistDelegate) Render(w io.Writer, m list.Model, index int, item lis
 	fmt.Fprint(w, base.Width(m.Width()).Render(row))
 }
 
-// load reads the playlists and the track's memberships.
-func (d *playlistDialog) load(a *app.App) tea.Cmd {
-	d.gen++
-	gen, id := d.gen, d.id
-	return func() tea.Msg {
-		ms, err := a.Memberships(id)
-		return playlistDialogLoaded{gen: gen, id: id, playlists: a.Playlists(), members: ms, err: err}
-	}
-}
-
-// loaded applies a load result. Rows with a write in flight keep their
-// optimistic state until the write's result arrives. The command refilters
-// the rows when a filter is set.
-func (d *playlistDialog) loaded(msg playlistDialogLoaded) tea.Cmd {
-	if msg.gen != d.gen || msg.id != d.id {
-		return nil
-	}
-	d.loading = false
-	if msg.err != nil {
-		d.err = msg.err.Error()
-		return nil
-	}
-	var editable []list.Item
-	for _, p := range msg.playlists {
-		if p.Editable {
-			editable = append(editable, playlistItem(p))
-		}
-	}
-	member := make(map[string]bool, len(msg.members))
-	for _, p := range msg.members {
-		member[p.ID] = true
-	}
-	for pid := range d.busy {
-		member[pid] = d.member[pid]
-	}
-	if !d.promote { // an inbox track's boxes are the user's picks
-		d.member = member
-	}
-	cmd := d.list.SetItems(editable)
-	if n := len(d.list.VisibleItems()); d.list.Index() >= n {
-		d.list.Select(max(n-1, 0))
-	}
-	return cmd
-}
-
 // update handles a key. It reports whether the dialog should close. While
 // a filter is being typed every key goes to it, and esc clears a filter
 // before it closes the dialog.
-func (d *playlistDialog) update(ctx context.Context, a *app.App, k tea.KeyPressMsg) (bool, tea.Cmd) {
+func (d *playlistDialog) update(k tea.KeyPressMsg) (bool, tea.Cmd) {
 	switch {
 	case d.list.SettingFilter():
 	case d.list.IsFiltered() && binding.Matches(k, d.list.KeyMap.ClearFilter):
 	case binding.Matches(k, dialogKeys.Close):
 		return true, nil
 	case binding.Matches(k, dialogKeys.Toggle):
-		return false, d.toggle(ctx, a)
+		d.toggle()
+		return false, nil
 	}
 	return false, d.updateList(k)
 }
@@ -167,58 +113,47 @@ func (d *playlistDialog) updateList(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
-// toggle flips the selected row and writes the change.
-func (d *playlistDialog) toggle(ctx context.Context, a *app.App) tea.Cmd {
-	p, ok := d.list.SelectedItem().(playlistItem)
-	if d.loading || !ok {
-		return nil
+// toggle flips the selected row's box.
+func (d *playlistDialog) toggle() {
+	if p, ok := d.list.SelectedItem().(playlistItem); ok {
+		d.picked[p.ID] = !d.picked[p.ID]
 	}
-	pid := p.ID
-	if d.busy[pid] {
-		return nil
-	}
-	add := !d.member[pid]
-	d.member[pid] = add
-	if d.promote {
-		return nil
-	}
-	d.busy[pid] = true
-	d.err = ""
-	ids := []model.TrackID{d.id}
-	if add {
-		return AddToPlaylist(ctx, a, ids, pid)
-	}
-	return RemoveFromPlaylist(ctx, a, ids, pid)
 }
 
 // chosen lists the checked playlists, in list order.
 func (d *playlistDialog) chosen() []string {
 	var pids []string
 	for _, it := range d.list.Items() {
-		if p, ok := it.(playlistItem); ok && d.member[p.ID] {
+		if p, ok := it.(playlistItem); ok && d.picked[p.ID] {
 			pids = append(pids, p.ID)
 		}
 	}
 	return pids
 }
 
-// done applies a write's result. It reports false when the dialog was not
-// waiting on that write, so the caller can report an error elsewhere.
-func (d *playlistDialog) done(ids []model.TrackID, pid string, add bool, err error) bool {
-	if len(ids) != 1 || ids[0] != d.id || !d.busy[pid] {
-		return false
+// changed reports whether the picks differ from the playlists that held
+// the track on open.
+func (d *playlistDialog) changed() bool {
+	n := 0
+	for _, picked := range d.picked {
+		if picked {
+			n++
+		}
 	}
-	delete(d.busy, pid)
-	if err != nil {
-		d.member[pid] = !add
-		d.err = err.Error()
+	if n != len(d.from) {
+		return true
 	}
-	return true
+	for _, pid := range d.from {
+		if !d.picked[pid] {
+			return true
+		}
+	}
+	return false
 }
 
 // layout fits the box to a width × height screen: its inner width, and the
 // list sized to the rows that fit, so paging follows the screen. Call it on
-// every change to the screen size, the rows, the filter or the error line.
+// every change to the screen size, the rows or the filter.
 func (d *playlistDialog) layout(width, height int) {
 	items := d.list.Items()
 	inner := max(lipgloss.Width(d.title()), lipgloss.Width(hints(0, d.hints()...)))
@@ -228,9 +163,6 @@ func (d *playlistDialog) layout(width, height int) {
 	d.inner = dialogWidth(inner, width)
 
 	rows := max(height-6, 1) // border, title, blank, blank, hints
-	if d.err != "" {
-		rows = max(rows-1, 1)
-	}
 	if d.list.FilterState() != list.Unfiltered {
 		rows = max(rows-1, 1)
 	}
@@ -244,14 +176,11 @@ func (d *playlistDialog) layout(width, height int) {
 	d.list.SetSize(d.inner, rows)
 }
 
-// view renders the box laid out for a width × height screen, with spin as
-// the spinner frame while it loads.
-func (d *playlistDialog) view(width, height int, spin string) string {
+// view renders the box laid out for a width × height screen.
+func (d *playlistDialog) view(width, height int) string {
 	d.layout(width, height)
 	var lines []string
 	switch {
-	case d.loading:
-		lines = append(lines, dialogHintStyle.Render(spin+" Loading…"))
 	case len(d.list.Items()) == 0:
 		lines = append(lines, dialogHintStyle.Render("No editable playlists in Music."))
 	default:
@@ -259,9 +188,6 @@ func (d *playlistDialog) view(width, height int, spin string) string {
 			lines = append(lines, d.list.FilterInput.View())
 		}
 		lines = append(lines, d.list.View())
-	}
-	if d.err != "" {
-		lines = append(lines, dialogErrStyle.Render(fitLine(d.err, d.inner)))
 	}
 	return dialogBox(d.inner, d.title(), lines, d.hints()...)
 }
@@ -283,8 +209,12 @@ func (d *playlistDialog) hints() []binding.Binding {
 		return []binding.Binding{dialogKeys.Toggle, clear, close}
 	}
 	close := dialogKeys.Close
-	if d.promote && len(d.chosen()) > 0 {
+	switch {
+	case !d.changed():
+	case d.promotes:
 		close.SetHelp("esc", "promote")
+	default:
+		close.SetHelp("esc", "save")
 	}
 	return []binding.Binding{dialogKeys.Toggle, lk.Filter, close}
 }

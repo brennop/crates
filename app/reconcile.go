@@ -130,7 +130,7 @@ func (a *App) DeadEntries() []events.DeadEntry {
 func isHold(err error) bool {
 	return errors.As(err, new(model.ErrMusicUnavailable)) ||
 		errors.As(err, new(model.ErrAutomationDenied)) ||
-		errors.As(err, new(model.ErrCopySettingOn)) ||
+		errors.As(err, new(model.ErrCopySettingOn)) || errors.Is(err, ErrAddsHeld) ||
 		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
 		errors.Is(err, music.ErrClosed) || errors.Is(err, music.ErrDisabled)
 }
@@ -252,28 +252,20 @@ func (a *App) match() (toAdd []model.TrackID, ok bool) {
 	return toAdd, true
 }
 
-// addOne adds master track id to Music and stores its MusicID. It skips a
-// track that is gone, no longer in master or already in Music. hold is true
-// when the error holds every add, so the pass must stop.
+// addOne gets master track id into Music (see inMusic). It skips a track
+// that is gone or no longer in master. hold is true when the error holds
+// every add, so the pass must stop.
 func (a *App) addOne(ctx context.Context, id model.TrackID) (hold bool) {
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
-	a.recMu.Lock()
-	latched := a.latched
-	a.recMu.Unlock()
-	if latched {
-		return true
-	}
 	if ctx.Err() != nil {
 		return true
 	}
 	ts := a.lib.Get(id)
-	if len(ts) == 0 || ts[0].Role != model.Master || ts[0].MusicID != "" {
+	if len(ts) == 0 || ts[0].Role != model.Master {
 		return false
 	}
-	t := ts[0]
-	mid, err := a.music.Add(ctx, t.Path)
-	if err != nil {
+	if _, err := a.inMusic(ctx, ts[0]); err != nil {
 		var cs model.ErrCopySettingOn
 		if errors.As(err, &cs) {
 			// Reported once: the latch stops every later add.
@@ -283,8 +275,64 @@ func (a *App) addOne(ctx context.Context, id model.TrackID) (hold bool) {
 		}
 		return isHold(err)
 	}
-	a.storeMusicID(t, mid)
 	return false
+}
+
+// ErrAddsHeld: an earlier add found Music's copy setting on, so nothing is
+// added to Music until crates restarts.
+var ErrAddsHeld = errors.New(`adds to Music are held: Music copied an added file into its Media folder; turn off "Copy files to Media folder when adding to library" in Music > Settings > Files, then restart crates`)
+
+// knownMusicID returns track t's Music ID without calling Music. A master
+// track whose ID is not attached yet (no reconcile pass has matched it
+// since launch) takes it from the snapshot by path. "" means Music has no
+// entry for it.
+func (a *App) knownMusicID(t model.Track) string {
+	if t.MusicID != "" || t.Role != model.Master {
+		return t.MusicID
+	}
+	cs := a.lib.MasterCaseSensitive()
+	key := pathnorm.Key(t.Path, cs)
+	a.mmu.Lock()
+	defer a.mmu.Unlock()
+	if mid, ok := a.snap.Tracks[t.Path]; ok {
+		return mid
+	}
+	for p, mid := range a.snap.Tracks {
+		if pathnorm.Key(p, cs) == key {
+			return mid
+		}
+	}
+	return ""
+}
+
+// inMusic returns track t's Music ID, adding a master track to Music when
+// it has none (add is idempotent, so a track the reconciler has not matched
+// yet just gets its ID) and storing the ID it finds. It is the one path to
+// a Music ID. After an add found the copy setting on, it adds nothing
+// (ErrAddsHeld). A track that is not in master and has no ID gives
+// ErrNotInMusic. Callers hold opMu.
+func (a *App) inMusic(ctx context.Context, t model.Track) (string, error) {
+	if mid := a.knownMusicID(t); mid != "" {
+		if t.MusicID == "" {
+			a.storeMusicID(t, mid)
+		}
+		return mid, nil
+	}
+	if t.Role != model.Master {
+		return "", model.ErrNotInMusic{ID: t.ID}
+	}
+	a.recMu.Lock()
+	latched := a.latched
+	a.recMu.Unlock()
+	if latched {
+		return "", ErrAddsHeld
+	}
+	mid, err := a.music.Add(ctx, t.Path)
+	if err != nil {
+		return "", err
+	}
+	a.storeMusicID(t, mid)
+	return mid, nil
 }
 
 // storeMusicID records mid as track t's Music ID, in the index and in the

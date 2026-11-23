@@ -194,6 +194,8 @@ Every operation that touches more than one package lives in `app`, runs off the 
 4. Update path and role in the index and cache under the same `TrackID`. Emit `TracksChanged`.
 5. Hand the track to the reconciler, which adds it to Music.
 
+Saving the playlist editor on an inbox track promotes it the same way (see Playlists).
+
 A batch promote runs these steps per track, in sequence. One failure does not stop the rest. The call returns a summary of promoted tracks, collisions and failures, which reaches the UI as the command's result message.
 
 ### Overwrite (after a collision)
@@ -225,7 +227,9 @@ If step 3 fails after step 2 succeeded, the file is still in master, so the reco
 
 ### Playlists
 
-Add or remove by `MusicID` and playlist ID (adds skip tracks already in the playlist, since Music would add a second copy), verify, patch the snapshot, emit `PlaylistsChanged`. Offered for playlists with `Editable = true`. A master track with no `MusicID` takes it from the snapshot by path (the reconciler may not have matched it yet), and on add, if Music has no entry, it is added to Music first (`add` is idempotent).
+Add or remove by `MusicID` and playlist ID (adds skip tracks already in the playlist, since Music would add a second copy), verify, patch the snapshot, emit `PlaylistsChanged`. Offered for playlists with `Editable = true`. A master track with no `MusicID` takes it from the snapshot by path (the reconciler may not have matched it yet), and on add, if Music has no entry, it is added to Music first (`add` is idempotent). One function does that for the whole app (`inMusic`), the reconciler's adds included, and it adds nothing once the copy-setting latch is set.
+
+The playlist editor works on one track and edits a set, and the app decides what that means. `PlaylistChoices` reads the editable playlists and the track's memberships from the snapshot, and refuses an inbox track that cannot be promoted. `SetPlaylists(id, want)` runs when the editor closes: an inbox track with playlists picked is promoted first (the promote's own hand-off to the reconciler still applies), then the track is got into Music, then one add or remove per difference. Errors come back to the caller, with `promoted` set when the promote went through; nothing goes to the `Error` event. So the UI has one dialog mode for inbox and master tracks, applies changes on close, and holds no rule about roles, Music IDs or editable playlists.
 
 ### Reconcile
 

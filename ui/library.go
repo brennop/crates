@@ -52,10 +52,6 @@ type Library struct {
 
 	dialog *playlistDialog // nil when closed
 
-	// toPlaylists holds the playlists a promoted track goes into once the
-	// reconciler has added it to Music and it has a Music ID.
-	toPlaylists map[model.TrackID][]string
-
 	analysis *analysisPanel // nil when closed; see analysis.go
 
 	// keyGuesses holds the keys analysis found for a track, offered as
@@ -198,13 +194,9 @@ func (m *Library) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 		if m.dialog != nil {
-			closed, cmd := m.dialog.update(m.ctx, m.app, msg)
+			closed, cmd := m.dialog.update(msg)
 			if closed {
-				d := m.dialog
-				m.dialog = nil
-				if pids := d.chosen(); d.promote && len(pids) > 0 {
-					return m, tea.Batch(cmd, m.promoteTo(d.id, pids))
-				}
+				return m, tea.Batch(cmd, m.closeDialog())
 			}
 			return m, cmd
 		}
@@ -272,7 +264,7 @@ func (m *Library) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case binding.Matches(msg, k.Quit):
 			return m, tea.Quit
 		case binding.Matches(msg, k.Playlists):
-			return m, m.openDialog()
+			return m, m.playlists()
 		case binding.Matches(msg, k.Analyze):
 			return m, m.toggleAnalysis()
 		case binding.Matches(msg, k.Piano):
@@ -383,18 +375,15 @@ func (m *Library) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = "stop: " + msg.Err.Error()
 		}
 		return m, nil
-	case playlistDialogLoaded:
-		if m.dialog != nil {
-			cmd := m.dialog.loaded(msg)
-			m.dialog.layout(m.width, m.height)
-			return m, cmd
+	case PlaylistChoicesResult:
+		m.openDialog(msg)
+		return m, nil
+	case SetPlaylistsResult:
+		if msg.Err != nil {
+			m.status = "playlists: " + msg.Err.Error()
+		} else {
+			m.status = ""
 		}
-		return m, nil
-	case AddToPlaylistResult:
-		m.playlistWritten(msg.IDs, msg.PlaylistID, true, msg.Err)
-		return m, nil
-	case RemoveFromPlaylistResult:
-		m.playlistWritten(msg.IDs, msg.PlaylistID, false, msg.Err)
 		return m, nil
 	case DeleteResult:
 		m.deleted(msg.Summary)
@@ -480,7 +469,7 @@ func (m *Library) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *Library) handleEvent(e events.Event) tea.Cmd {
 	switch e := e.(type) {
 	case events.TracksChanged:
-		return tea.Batch(m.load(), m.addPromoted(e.Tracks))
+		return m.load()
 	case events.LibraryLoaded, events.TrackRemoved:
 		return m.load()
 	case events.ScanProgress:
@@ -496,32 +485,54 @@ func (m *Library) handleEvent(e events.Event) tea.Cmd {
 		m.requested = 0
 	case events.Error:
 		m.status = e.Op + ": " + e.Err.Error()
-	case events.PlaylistsChanged:
-		if m.dialog != nil {
-			return m.dialog.load(m.app)
-		}
 	}
 	return nil
 }
 
-// openDialog opens the playlist dialog on the selected track.
-func (m *Library) openDialog() tea.Cmd {
-	i := m.cursor
-	if i < 0 || i >= len(m.tracks) {
+// playlists reads the selected track's playlist choices; the result opens
+// the dialog (see openDialog).
+func (m *Library) playlists() tea.Cmd {
+	id := m.selected()
+	if id == 0 {
 		return nil
 	}
-	t := m.tracks[i]
-	if t.Role == model.Inbox {
-		// Refuse now rather than after the playlists are picked.
-		if err := m.app.CheckPromote(t.ID); err != nil {
-			m.status = "promote: " + err.Error()
-			return nil
+	return PlaylistChoices(m.app, id)
+}
+
+// openDialog opens the playlist dialog filled with a PlaylistChoices
+// result, or shows why the track's playlists cannot be edited. A result for
+// a track no longer listed, or one that arrives while another dialog is
+// open, is dropped.
+func (m *Library) openDialog(r PlaylistChoicesResult) {
+	if r.Err != nil {
+		m.status = "playlists: " + r.Err.Error()
+		return
+	}
+	if m.dialog != nil || m.confirm != nil {
+		return
+	}
+	for _, t := range m.tracks {
+		if t.ID == r.ID {
+			m.dialog = newPlaylistDialog(t, r.Choices)
+			m.dialog.layout(m.width, m.height)
+			return
 		}
 	}
-	m.dialog = newPlaylistDialog(t)
-	m.dialog.promote = t.Role == model.Inbox
-	m.dialog.layout(m.width, m.height)
-	return tea.Batch(m.dialog.load(m.app), m.spin())
+}
+
+// closeDialog closes the playlist dialog and saves its picks, if they
+// changed. Saving may promote the track, so the cursor keeps its row as
+// for P.
+func (m *Library) closeDialog() tea.Cmd {
+	d := m.dialog
+	m.dialog = nil
+	if !d.changed() {
+		return nil
+	}
+	if d.promotes {
+		m.keepRow(d.id)
+	}
+	return SetPlaylists(m.ctx, m.app, d.id, d.chosen())
 }
 
 // delete deletes track id, remembering its row so the cursor stays there
@@ -530,12 +541,7 @@ func (m *Library) delete(id model.TrackID) tea.Cmd {
 	if id == 0 {
 		return nil
 	}
-	for i, t := range m.tracks {
-		if t.ID == id {
-			m.afterDelete = deletedRow{id: id, row: i}
-			break
-		}
-	}
+	m.keepRow(id)
 	return Delete(m.ctx, m.app, []model.TrackID{id})
 }
 
@@ -545,47 +551,25 @@ func (m *Library) promote(id model.TrackID) tea.Cmd {
 	if id == 0 {
 		return nil
 	}
-	m.afterDelete = deletedRow{id: id, row: m.cursor}
+	m.keepRow(id)
 	return Promote(m.ctx, m.app, []model.TrackID{id})
 }
 
-// promoteTo promotes track id and, once it is in Music, adds it to the
-// playlists pids.
-func (m *Library) promoteTo(id model.TrackID, pids []string) tea.Cmd {
-	if m.toPlaylists == nil {
-		m.toPlaylists = map[model.TrackID][]string{}
-	}
-	m.toPlaylists[id] = pids
-	return m.promote(id)
-}
-
-// addPromoted adds the tracks in ts that promoteTo is waiting on, and that
-// now have a Music ID, to their playlists.
-func (m *Library) addPromoted(ts []model.Track) tea.Cmd {
-	var cmds []tea.Cmd
-	for _, t := range ts {
-		pids, ok := m.toPlaylists[t.ID]
-		if !ok || t.MusicID == "" || t.Role != model.Master {
-			continue
-		}
-		delete(m.toPlaylists, t.ID)
-		for _, pid := range pids {
-			cmds = append(cmds, AddToPlaylist(m.ctx, m.app, []model.TrackID{t.ID}, pid))
+// keepRow remembers track id's row, so the cursor stays there (on the
+// following track) once id leaves the list.
+func (m *Library) keepRow(id model.TrackID) {
+	for i, t := range m.tracks {
+		if t.ID == id {
+			m.afterDelete = deletedRow{id: id, row: i}
+			return
 		}
 	}
-	return tea.Batch(cmds...)
 }
 
 // promoted reports a promote's collision or failure in the status line. The
 // row itself goes away through the TracksChanged event's reload. A track
 // that was not promoted goes into no playlist.
 func (m *Library) promoted(sum app.PromoteSummary) {
-	for _, c := range sum.Collisions {
-		delete(m.toPlaylists, c.Inbox)
-	}
-	for _, f := range sum.Failures {
-		delete(m.toPlaylists, f.ID)
-	}
 	switch {
 	case len(sum.Collisions) > 0:
 		m.status = "promote: " + model.ErrCollision{Name: sum.Collisions[0].Name, Existing: sum.Collisions[0].Existing}.Error()
@@ -606,17 +590,6 @@ func (m *Library) deleted(sum app.DeleteSummary) {
 		m.status = "delete: " + sum.Failures[0].Err.Error()
 	default:
 		m.status = fmt.Sprintf("delete: %d tracks failed: %s", n, sum.Failures[0].Err.Error())
-	}
-}
-
-// playlistWritten routes a playlist write's result to the dialog, or to
-// the status line when the dialog was not waiting on it.
-func (m *Library) playlistWritten(ids []model.TrackID, pid string, add bool, err error) {
-	if m.dialog != nil && m.dialog.done(ids, pid, add, err) {
-		return
-	}
-	if err != nil {
-		m.status = "playlist: " + err.Error()
 	}
 }
 
@@ -731,7 +704,7 @@ func (m *Library) View() tea.View {
 		content = overlayTopRight(content, m.analysis.view(m.width, m.spinner.View()), m.width)
 	}
 	if m.dialog != nil {
-		content = overlay(content, m.dialog.view(m.width, m.height, m.spinner.View()), m.width, m.height)
+		content = overlay(content, m.dialog.view(m.width, m.height), m.width, m.height)
 	}
 	if m.confirm != nil {
 		content = overlay(content, m.confirm.view(m.width, m.deleteMode), m.width, m.height)
