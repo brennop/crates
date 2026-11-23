@@ -290,6 +290,13 @@ func (m *Library) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case binding.Matches(msg, k.DeleteNow):
 			return m, m.delete(m.selected())
 		case binding.Matches(msg, k.Pause):
+			if m.player.TrackID == 0 || m.player.Idle {
+				if id := m.selected(); id != 0 {
+					m.playSeq++ // void a pending tick for the same track
+					m.requested = id
+					return m, tea.Sequence(ClearQueue(m.ctx, m.app), Play(m.ctx, m.app, id))
+				}
+			}
 			return m, TogglePause(m.ctx, m.app)
 		case binding.Matches(msg, k.Search):
 			m.openSearch()
@@ -510,8 +517,8 @@ func (m *Library) openDialog() tea.Cmd {
 			m.status = "promote: " + err.Error()
 			return nil
 		}
-	} else if t.MusicID == "" {
-		m.status = "playlists: track is not in Music yet"
+	} else if err := m.app.CheckPlaylists(t.ID); err != nil {
+		m.status = "playlists: " + err.Error()
 		return nil
 	}
 	m.dialog = newPlaylistDialog(t)
@@ -632,6 +639,12 @@ func (m *Library) setTracks(ts []model.Track) tea.Cmd {
 		cursor = max(min(m.afterDelete.row, len(ts)-1), 0)
 	}
 	m.setCursor(cursor)
+	if m.requested == 0 {
+		// Nothing has played yet: the app starts paused, and a reload
+		// does not start playback on its own.
+		m.playSeq++
+		return nil
+	}
 	return m.selectionMoved()
 }
 

@@ -243,6 +243,7 @@ func (a *App) match() (toAdd []model.TrackID, ok bool) {
 	a.recMu.Lock()
 	old := a.dead
 	a.dead = dead
+	a.matched = true
 	a.recMu.Unlock()
 	for _, d := range dead {
 		if !slices.Contains(old, d) {

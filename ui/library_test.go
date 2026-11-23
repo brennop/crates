@@ -74,13 +74,17 @@ func TestLibraryTablePlaysSelection(t *testing.T) {
 	if got := len(loaded.tracks); got != 2 {
 		t.Fatalf("loaded %d tracks, want the 2 master tracks", got)
 	}
-	tick, ok := find[playTick](feed(t, m, loaded))
-	if !ok || tick.id != m.selected() {
-		t.Fatalf("no play tick for the first row: %+v", tick)
+	// The app starts paused: the first load plays nothing.
+	if msgs := feed(t, m, loaded); len(msgs) != 0 {
+		t.Fatalf("first load ran %v", msgs)
 	}
-	first := tick.id
+	if q := e.app.Queue(); q.Playing != 0 {
+		t.Fatalf("queue = %+v, want nothing playing", q)
+	}
+	first := m.selected()
 
-	play, ok := find[PlayResult](feed(t, m, tick))
+	// Space with nothing loaded plays the selected row.
+	play, ok := find[PlayResult](feed(t, m, key("space")))
 	if !ok || play.Err != nil || play.ID != first {
 		t.Fatalf("play = %+v, %v", play, ok)
 	}
@@ -89,7 +93,7 @@ func TestLibraryTablePlaysSelection(t *testing.T) {
 	}
 
 	// Down moves to the other track and plays it, replacing the queue.
-	tick, ok = find[playTick](feed(t, m, tea.KeyPressMsg{Code: tea.KeyDown}))
+	tick, ok := find[playTick](feed(t, m, tea.KeyPressMsg{Code: tea.KeyDown}))
 	if !ok || tick.id == first {
 		t.Fatalf("down: tick = %+v, %v", tick, ok)
 	}

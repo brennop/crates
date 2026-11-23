@@ -197,7 +197,9 @@ func TestPlaylistDialogNeedsMusic(t *testing.T) {
 	if m.dialog != nil {
 		t.Fatal("dialog opened for a track not in Music")
 	}
-	if !strings.Contains(m.status, "not in Music") {
+	// Before the first reconcile pass the app cannot know; it says so
+	// rather than claiming the track is not in Music.
+	if m.status != "playlists: still reading the Music library" {
 		t.Errorf("status = %q", m.status)
 	}
 }

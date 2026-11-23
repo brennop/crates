@@ -8,6 +8,7 @@ import (
 
 	"github.com/brennop/crates/events"
 	"github.com/brennop/crates/model"
+	"github.com/brennop/crates/music"
 )
 
 // ErrUnknownPlaylist: no playlist with that ID in the snapshot.
@@ -18,6 +19,36 @@ func (a *App) Playlists() []model.Playlist {
 	a.mmu.Lock()
 	defer a.mmu.Unlock()
 	return slices.Clone(a.snap.Playlists)
+}
+
+// ErrMusicNotRead: the app has not yet read the Music library and matched
+// master with it, so it does not know which tracks are in Music.
+var ErrMusicNotRead = errors.New("still reading the Music library")
+
+// CheckPlaylists reports whether track id's playlists can be edited now,
+// and if not, why: Music is off, not running or denied, the library has
+// not been read yet (ErrMusicNotRead, for a few seconds after launch), or
+// the track is not in Music (ErrNotInMusic). It changes nothing.
+func (a *App) CheckPlaylists(id model.TrackID) error {
+	t, err := a.track(id)
+	if err != nil || t.MusicID != "" {
+		return err
+	}
+	if !a.musicOn {
+		return music.ErrDisabled
+	}
+	a.recMu.Lock()
+	state, known, matched := a.state, a.stateKnown, a.matched
+	a.recMu.Unlock()
+	switch {
+	case known && state == model.MusicDenied:
+		return model.ErrAutomationDenied{}
+	case known && state == model.MusicUnavailable:
+		return model.ErrMusicUnavailable{}
+	case !matched:
+		return ErrMusicNotRead
+	}
+	return model.ErrNotInMusic{ID: id}
 }
 
 // Memberships returns the playlists that hold track id. A track not in

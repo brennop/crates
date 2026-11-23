@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/brennop/crates/config"
 	"github.com/brennop/crates/events"
 	"github.com/brennop/crates/model"
 	"github.com/brennop/crates/music"
@@ -141,5 +142,39 @@ func TestFocusGained(t *testing.T) {
 	e.music.SetDenied(true)
 	if err := e.app.Refresh(e.ctx); !errors.As(err, new(model.ErrAutomationDenied)) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestCheckPlaylistsSaysWhy(t *testing.T) {
+	e := newEnv(t)
+	tr := e.file(e.master, "a.mp3", tagged)
+	check := func(want error) {
+		t.Helper()
+		if err := e.app.CheckPlaylists(tr.ID); !errors.Is(err, want) {
+			t.Fatalf("CheckPlaylists = %v, want %v", err, want)
+		}
+	}
+	check(ErrMusicNotRead) // before the first pass
+
+	e.snapshot()
+	e.music.SetDenied(true)
+	e.app.reconcile(e.ctx)
+	check(model.ErrAutomationDenied{})
+
+	e.music.SetDenied(false)
+	e.music.SetRunning(false)
+	e.app.reconcile(e.ctx)
+	check(model.ErrMusicUnavailable{})
+
+	e.music.SetRunning(true)
+	e.pass()
+	if err := e.app.CheckPlaylists(tr.ID); err != nil {
+		t.Fatalf("in Music: %v", err)
+	}
+
+	off := newEnvWith(t, func(c *config.Config) { c.Music.Enabled = false })
+	o := off.file(off.master, "a.mp3", tagged)
+	if err := off.app.CheckPlaylists(o.ID); !errors.Is(err, music.ErrDisabled) {
+		t.Fatalf("disabled: %v", err)
 	}
 }
