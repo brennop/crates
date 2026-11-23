@@ -189,18 +189,26 @@ func TestPlaylistDialogQClosesNotQuits(t *testing.T) {
 	}
 }
 
-func TestPlaylistDialogNeedsMusic(t *testing.T) {
+// p on a master track not in Music opens the dialog like any other; a
+// toggle adds the track to Music and then to the playlist.
+func TestPlaylistDialogTrackNotInMusic(t *testing.T) {
 	e := newEnv(t)
-	e.file(e.master, "a.mp3")
+	tr := e.file(e.master, "a.mp3")
+	e.music.AddPlaylist(model.Playlist{ID: "p1", Name: "Warmup", Editable: true})
+	noErr(t, "refresh", run[RefreshResult](t, Refresh(e.ctx, e.app)).Err)
 	m := libraryWith(t, e)
-	feed(t, m, key("p"))
-	if m.dialog != nil {
-		t.Fatal("dialog opened for a track not in Music")
+	loaded, ok := find[playlistDialogLoaded](feed(t, m, key("p")))
+	if m.dialog == nil || !ok {
+		t.Fatalf("p did not open the dialog (status %q)", m.status)
 	}
-	// Before the first reconcile pass the app cannot know; it says so
-	// rather than claiming the track is not in Music.
-	if m.status != "playlists: still reading the Music library" {
-		t.Errorf("status = %q", m.status)
+	feed(t, m, loaded)
+	add, ok := find[AddToPlaylistResult](feed(t, m, key("space")))
+	if !ok || add.Err != nil {
+		t.Fatalf("add = %+v, %v", add, ok)
+	}
+	mid := e.lib.Get(tr.ID)[0].MusicID
+	if mid == "" || !slices.Equal(e.music.Members("p1"), []string{mid}) {
+		t.Fatalf("p1 = %v, MusicID %q", e.music.Members("p1"), mid)
 	}
 }
 

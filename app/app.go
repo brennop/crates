@@ -92,7 +92,6 @@ type App struct {
 	recStarted bool
 	state      model.MusicState
 	stateKnown bool // state was set at least once
-	matched    bool // a pass has matched master with a snapshot
 	latched    bool // an add found the copy setting on: no adds until restart
 	promoted   []model.TrackID
 	pending    int  // tracks in the ImportPending awaiting an answer; 0 = none

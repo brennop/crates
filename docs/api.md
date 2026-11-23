@@ -107,7 +107,7 @@ Writing the playing track is safe: if mpv then fails to read it, the app reloads
 | `AddToPlaylist(ctx, a, ids, playlistID)` | `AddToPlaylistResult{IDs, PlaylistID, Err}` | `ErrUnknownPlaylist`, `ErrNotEditable`, `ErrNotInMusic`, `ErrUnknownTrack`, `ErrVerifyFailed`, Music errors | `PlaylistsChanged` |
 | `RemoveFromPlaylist(ctx, a, ids, playlistID)` | `RemoveFromPlaylistResult{IDs, PlaylistID, Err}` | as `AddToPlaylist` | `PlaylistsChanged` |
 
-`a.CheckPlaylists(id)` is a plain call, like `CheckPromote`: nil when the track has a Music ID, otherwise why not: `music.ErrDisabled`, `ErrAutomationDenied`, `ErrMusicUnavailable`, `app.ErrMusicNotRead` (the library has not been read and matched yet, for a few seconds after launch, since Music IDs are not cached), or `ErrNotInMusic`. Use it before opening a playlist editor.
+`AddToPlaylist` adds a master track that is not in Music to Music first; `ErrNotInMusic` is left for inbox tracks (promote them instead) and for removes. `Memberships` finds a master track's entry by path when its Music ID is not attached yet.
 
 Both read the last snapshot; nothing is shown until the first `Refresh` / `FocusGained`. Tracks already in the playlist are skipped on add. After a failed write the app re-reads the snapshot, so `PlaylistsChanged` follows the error too.
 

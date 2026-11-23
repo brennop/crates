@@ -517,9 +517,6 @@ func (m *Library) openDialog() tea.Cmd {
 			m.status = "promote: " + err.Error()
 			return nil
 		}
-	} else if err := m.app.CheckPlaylists(t.ID); err != nil {
-		m.status = "playlists: " + err.Error()
-		return nil
 	}
 	m.dialog = newPlaylistDialog(t)
 	m.dialog.promote = t.Role == model.Inbox

@@ -8,7 +8,7 @@ import (
 
 	"github.com/brennop/crates/events"
 	"github.com/brennop/crates/model"
-	"github.com/brennop/crates/music"
+	"github.com/brennop/crates/pathnorm"
 )
 
 // ErrUnknownPlaylist: no playlist with that ID in the snapshot.
@@ -21,46 +21,42 @@ func (a *App) Playlists() []model.Playlist {
 	return slices.Clone(a.snap.Playlists)
 }
 
-// ErrMusicNotRead: the app has not yet read the Music library and matched
-// master with it, so it does not know which tracks are in Music.
-var ErrMusicNotRead = errors.New("still reading the Music library")
-
-// CheckPlaylists reports whether track id's playlists can be edited now,
-// and if not, why: Music is off, not running or denied, the library has
-// not been read yet (ErrMusicNotRead, for a few seconds after launch), or
-// the track is not in Music (ErrNotInMusic). It changes nothing.
-func (a *App) CheckPlaylists(id model.TrackID) error {
-	t, err := a.track(id)
-	if err != nil || t.MusicID != "" {
-		return err
-	}
-	if !a.musicOn {
-		return music.ErrDisabled
-	}
-	a.recMu.Lock()
-	state, known, matched := a.state, a.stateKnown, a.matched
-	a.recMu.Unlock()
-	switch {
-	case known && state == model.MusicDenied:
-		return model.ErrAutomationDenied{}
-	case known && state == model.MusicUnavailable:
-		return model.ErrMusicUnavailable{}
-	case !matched:
-		return ErrMusicNotRead
-	}
-	return model.ErrNotInMusic{ID: id}
-}
-
 // Memberships returns the playlists that hold track id. A track not in
 // Music is in none.
 func (a *App) Memberships(id model.TrackID) ([]model.Playlist, error) {
 	t, err := a.track(id)
-	if err != nil || t.MusicID == "" {
+	if err != nil {
 		return nil, err
+	}
+	mid := a.musicID(t)
+	if mid == "" {
+		return nil, nil
 	}
 	a.mmu.Lock()
 	defer a.mmu.Unlock()
-	return a.snap.Memberships(t.MusicID), nil
+	return a.snap.Memberships(mid), nil
+}
+
+// musicID returns track t's Music ID. A master track whose ID is not
+// attached yet (no reconcile pass has matched it since launch) takes it
+// from the snapshot by path. "" means Music has no entry for it.
+func (a *App) musicID(t model.Track) string {
+	if t.MusicID != "" || t.Role != model.Master {
+		return t.MusicID
+	}
+	cs := a.lib.MasterCaseSensitive()
+	key := pathnorm.Key(t.Path, cs)
+	a.mmu.Lock()
+	defer a.mmu.Unlock()
+	if mid, ok := a.snap.Tracks[t.Path]; ok {
+		return mid
+	}
+	for p, mid := range a.snap.Tracks {
+		if pathnorm.Key(p, cs) == key {
+			return mid
+		}
+	}
+	return ""
 }
 
 // AddToPlaylist adds tracks to a playlist, skipping ones already in it.
@@ -73,9 +69,11 @@ func (a *App) RemoveFromPlaylist(ctx context.Context, ids []model.TrackID, playl
 	return a.editPlaylist(ctx, ids, playlistID, false)
 }
 
-// editPlaylist checks that every track is in Music and the playlist is
-// editable, writes, then patches the snapshot with the membership Music
-// read back. A failed write refreshes the snapshot instead.
+// editPlaylist checks that the playlist is editable, writes, then patches
+// the snapshot with the membership Music read back. A failed write
+// refreshes the snapshot instead. On add, a master track that is not in
+// Music yet is added to it first (add is idempotent, so a track the
+// reconciler has not matched yet just gets its ID).
 func (a *App) editPlaylist(ctx context.Context, ids []model.TrackID, playlistID string, add bool) error {
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
@@ -97,17 +95,26 @@ func (a *App) editPlaylist(ctx context.Context, ids []model.TrackID, playlistID 
 		if err != nil {
 			return err
 		}
-		if t.MusicID == "" {
+		mid := a.musicID(t)
+		switch {
+		case mid != "" && t.MusicID == "":
+			a.storeMusicID(t, mid)
+		case mid == "" && add && t.Role == model.Master:
+			if mid, err = a.music.Add(ctx, t.Path); err != nil {
+				return err
+			}
+			a.storeMusicID(t, mid)
+		case mid == "":
 			return model.ErrNotInMusic{ID: id}
 		}
-		if slices.Contains(musicIDs, t.MusicID) {
+		if slices.Contains(musicIDs, mid) {
 			continue
 		}
 		// Music adds a second copy of a track already in the playlist.
-		if add && slices.Contains(members, t.MusicID) {
+		if add && slices.Contains(members, mid) {
 			continue
 		}
-		musicIDs = append(musicIDs, t.MusicID)
+		musicIDs = append(musicIDs, mid)
 	}
 	if len(musicIDs) == 0 {
 		return nil

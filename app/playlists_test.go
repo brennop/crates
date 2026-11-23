@@ -5,7 +5,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/brennop/crates/config"
 	"github.com/brennop/crates/events"
 	"github.com/brennop/crates/model"
 	"github.com/brennop/crates/music"
@@ -145,36 +144,57 @@ func TestFocusGained(t *testing.T) {
 	}
 }
 
-func TestCheckPlaylistsSaysWhy(t *testing.T) {
+// A master track in Music whose ID is not attached yet (the window after
+// launch, before the first reconcile pass) shows its playlists, and an
+// add uses its existing entry.
+func TestPlaylistsBeforeMatch(t *testing.T) {
 	e := newEnv(t)
 	tr := e.file(e.master, "a.mp3", tagged)
-	check := func(want error) {
-		t.Helper()
-		if err := e.app.CheckPlaylists(tr.ID); !errors.Is(err, want) {
-			t.Fatalf("CheckPlaylists = %v, want %v", err, want)
-		}
+	mid, err := e.music.Add(e.ctx, tr.Path)
+	if err != nil {
+		t.Fatal(err)
 	}
-	check(ErrMusicNotRead) // before the first pass
-
+	e.music.AddPlaylist(model.Playlist{ID: "P1", Name: "Set", Editable: true}, mid)
+	e.music.AddPlaylist(model.Playlist{ID: "P2", Name: "Peak", Editable: true})
 	e.snapshot()
-	e.music.SetDenied(true)
-	e.app.reconcile(e.ctx)
-	check(model.ErrAutomationDenied{})
-
-	e.music.SetDenied(false)
-	e.music.SetRunning(false)
-	e.app.reconcile(e.ctx)
-	check(model.ErrMusicUnavailable{})
-
-	e.music.SetRunning(true)
-	e.pass()
-	if err := e.app.CheckPlaylists(tr.ID); err != nil {
-		t.Fatalf("in Music: %v", err)
+	if e.get(tr.ID).MusicID != "" {
+		t.Fatal("ID attached before any pass")
 	}
+	if ms, err := e.app.Memberships(tr.ID); err != nil || len(ms) != 1 || ms[0].ID != "P1" {
+		t.Fatalf("memberships = %+v, %v", ms, err)
+	}
+	adds := len(e.music.CallsOf(music.OpAdd))
+	if err := e.app.AddToPlaylist(e.ctx, []model.TrackID{tr.ID}, "P2"); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(e.music.CallsOf(music.OpAdd)); n != adds {
+		t.Errorf("%d adds to Music for a track already there", n-adds)
+	}
+	if got := e.music.Members("P2"); !slices.Equal(got, []string{mid}) {
+		t.Fatalf("P2 = %v", got)
+	}
+	if got := e.get(tr.ID).MusicID; got != mid {
+		t.Errorf("MusicID = %q, want %q", got, mid)
+	}
+}
 
-	off := newEnvWith(t, func(c *config.Config) { c.Music.Enabled = false })
-	o := off.file(off.master, "a.mp3", tagged)
-	if err := off.app.CheckPlaylists(o.ID); !errors.Is(err, music.ErrDisabled) {
-		t.Fatalf("disabled: %v", err)
+// A master track not in Music is added to it, then to the playlist.
+func TestAddToPlaylistAddsToMusic(t *testing.T) {
+	e := newEnv(t)
+	tr := e.file(e.master, "a.mp3", tagged)
+	e.music.AddPlaylist(model.Playlist{ID: "P1", Name: "Set", Editable: true})
+	e.snapshot()
+	if ms, err := e.app.Memberships(tr.ID); err != nil || len(ms) != 0 {
+		t.Fatalf("memberships = %+v, %v", ms, err)
+	}
+	if err := e.app.AddToPlaylist(e.ctx, []model.TrackID{tr.ID}, "P1"); err != nil {
+		t.Fatal(err)
+	}
+	mid := e.get(tr.ID).MusicID
+	if mid == "" {
+		t.Fatal("no Music ID stored")
+	}
+	if got := e.music.Members("P1"); !slices.Equal(got, []string{mid}) {
+		t.Fatalf("P1 = %v, want [%s]", got, mid)
 	}
 }

@@ -225,7 +225,7 @@ If step 3 fails after step 2 succeeded, the file is still in master, so the reco
 
 ### Playlists
 
-Add or remove by `MusicID` and playlist ID (adds skip tracks already in the playlist, since Music would add a second copy), verify, patch the snapshot, emit `PlaylistsChanged`. Offered only for tracks with a `MusicID` and playlists with `Editable = true`.
+Add or remove by `MusicID` and playlist ID (adds skip tracks already in the playlist, since Music would add a second copy), verify, patch the snapshot, emit `PlaylistsChanged`. Offered for playlists with `Editable = true`. A master track with no `MusicID` takes it from the snapshot by path (the reconciler may not have matched it yet), and on add, if Music has no entry, it is added to Music first (`add` is idempotent).
 
 ### Reconcile
 

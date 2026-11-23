@@ -243,7 +243,6 @@ func (a *App) match() (toAdd []model.TrackID, ok bool) {
 	a.recMu.Lock()
 	old := a.dead
 	a.dead = dead
-	a.matched = true
 	a.recMu.Unlock()
 	for _, d := range dead {
 		if !slices.Contains(old, d) {
@@ -284,7 +283,14 @@ func (a *App) addOne(ctx context.Context, id model.TrackID) (hold bool) {
 		}
 		return isHold(err)
 	}
-	if err := a.lib.SetMusicID(id, mid); err != nil {
+	a.storeMusicID(t, mid)
+	return false
+}
+
+// storeMusicID records mid as track t's Music ID, in the index and in the
+// snapshot. Callers hold opMu.
+func (a *App) storeMusicID(t model.Track, mid string) {
+	if err := a.lib.SetMusicID(t.ID, mid); err != nil {
 		a.report("set Music ID", err)
 	}
 	a.mmu.Lock()
@@ -293,5 +299,4 @@ func (a *App) addOne(ctx context.Context, id model.TrackID) (hold bool) {
 	}
 	a.snap.Tracks[t.Path] = mid
 	a.mmu.Unlock()
-	return false
 }
