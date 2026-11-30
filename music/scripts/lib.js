@@ -63,6 +63,10 @@ function trackInfo(t) {
   };
 }
 
+// Music answers a bulk property read on an empty element list with -1728
+// ("Can't get object") instead of [], so an empty playlist must be checked
+// first.
 function playlistTrackIDs(p) {
+  if (p.tracks.length === 0) return [];
   return p.tracks.persistentID();
 }
