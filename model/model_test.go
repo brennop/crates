@@ -55,6 +55,7 @@ func TestErrorsAs(t *testing.T) {
 		{ErrCopySettingOn{Path: "a", Location: "b"}, func(e error) bool { var x ErrCopySettingOn; return errors.As(e, &x) && x.Location == "b" }},
 		{ErrVerifyFailed{What: "w"}, func(e error) bool { var x ErrVerifyFailed; return errors.As(e, &x) }},
 		{ErrNotEditable{PlaylistID: "P"}, func(e error) bool { var x ErrNotEditable; return errors.As(e, &x) }},
+		{ErrPlaylistUnreadable{PlaylistID: "P", Name: "n", Reason: "r"}, func(e error) bool { var x ErrPlaylistUnreadable; return errors.As(e, &x) && x.Reason == "r" }},
 		{ErrNotInMusic{ID: 3}, func(e error) bool { var x ErrNotInMusic; return errors.As(e, &x) && x.ID == 3 }},
 		{ErrKid3Missing{}, func(e error) bool { var x ErrKid3Missing; return errors.As(e, &x) }},
 	}

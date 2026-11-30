@@ -62,7 +62,8 @@ func newPlaylistDialog(t model.Track, c app.PlaylistChoices) *playlistDialog {
 }
 
 // playlistDelegate draws a row as a checkbox and the playlist name, with
-// the characters a filter matched underlined.
+// the characters a filter matched underlined. A playlist Music could not
+// read shows [!] and the error after its name.
 type playlistDelegate struct{ d *playlistDialog }
 
 func (playlistDelegate) Height() int                         { return 1 }
@@ -75,7 +76,10 @@ func (pd playlistDelegate) Render(w io.Writer, m list.Model, index int, item lis
 		return
 	}
 	box := "[ ]"
-	if pd.d.picked[p.ID] {
+	switch {
+	case p.Err != "":
+		box = "[!]"
+	case pd.d.picked[p.ID]:
 		box = "[x]"
 	}
 	// The selected row styles every run with its background, so a run's
@@ -85,6 +89,9 @@ func (pd playlistDelegate) Render(w io.Writer, m list.Model, index int, item lis
 		base = tableStyles().Selected
 	}
 	name := lipgloss.StyleRunes(p.Name, m.MatchesForItem(index), base.Underline(true), base)
+	if p.Err != "" {
+		name += base.Faint(true).Render("  " + p.Err)
+	}
 	row := fitLine(base.Render(box+" ")+name, m.Width())
 	fmt.Fprint(w, base.Width(m.Width()).Render(row))
 }
@@ -113,9 +120,10 @@ func (d *playlistDialog) updateList(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
-// toggle flips the selected row's box.
+// toggle flips the selected row's box. A playlist Music could not read
+// (its row shows the error) has no box to flip.
 func (d *playlistDialog) toggle() {
-	if p, ok := d.list.SelectedItem().(playlistItem); ok {
+	if p, ok := d.list.SelectedItem().(playlistItem); ok && p.Err == "" {
 		d.picked[p.ID] = !d.picked[p.ID]
 	}
 }
@@ -158,7 +166,11 @@ func (d *playlistDialog) layout(width, height int) {
 	items := d.list.Items()
 	inner := max(lipgloss.Width(d.title()), lipgloss.Width(hints(0, d.hints()...)))
 	for _, it := range items {
-		inner = max(inner, lipgloss.Width("[x] "+it.FilterValue()))
+		w := lipgloss.Width("[x] " + it.FilterValue())
+		if p, ok := it.(playlistItem); ok && p.Err != "" {
+			w += lipgloss.Width("  " + p.Err)
+		}
+		inner = max(inner, w)
 	}
 	d.inner = dialogWidth(inner, width)
 

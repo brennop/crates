@@ -326,7 +326,8 @@ func TestSnapshotBuild(t *testing.T) {
 	  {"id":"P1","name":"Plain","smart":false,"folder":false,"special":"none","parent":"L","trackIDs":["A","C","A"]},
 	  {"id":"P2","name":"Smart","smart":true,"folder":false,"special":"none","parent":"L","trackIDs":["A"]},
 	  {"id":"P3","name":"Folder","smart":false,"folder":true,"special":"folder","parent":"L","trackIDs":[]},
-	  {"id":"P4","name":"Música","smart":true,"folder":false,"special":"Music","parent":"L","trackIDs":["A","C"]}],
+	  {"id":"P4","name":"Música","smart":true,"folder":false,"special":"Music","parent":"L","trackIDs":["A","C"]},
+	  {"id":"P5","name":"Broken","smart":false,"folder":false,"special":"none","parent":"L","trackIDs":[],"error":{"number":-1728,"message":"Can't get object."}}],
 	 "ms":{"tracks":1,"playlists":1}}`, nfd, root+"/gone.mp3")))
 	before := time.Now()
 	snap, err := s.client(Options{}).Snapshot(ctx)
@@ -344,6 +345,7 @@ func TestSnapshotBuild(t *testing.T) {
 		{ID: "P2", Name: "Smart"},
 		{ID: "P3", Name: "Folder"},
 		{ID: "P4", Name: "Música"},
+		{ID: "P5", Name: "Broken", Editable: true, Err: "Can't get object. (-1728)"},
 	}
 	if !slices.Equal(snap.Playlists, want) {
 		t.Errorf("playlists = %+v", snap.Playlists)

@@ -167,6 +167,9 @@ func (a *App) editPlaylistLocked(ctx context.Context, ids []model.TrackID, playl
 	if !p.Editable {
 		return model.ErrNotEditable{PlaylistID: playlistID}
 	}
+	if p.Err != "" {
+		return model.ErrPlaylistUnreadable{PlaylistID: playlistID, Name: p.Name, Reason: p.Err}
+	}
 
 	var musicIDs []string
 	for _, id := range ids {

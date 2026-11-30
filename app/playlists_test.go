@@ -371,3 +371,28 @@ func TestPlaylistAddHonorsLatch(t *testing.T) {
 		t.Errorf("%d adds after the latch", got-n)
 	}
 }
+
+// A playlist the snapshot could not read is listed with its error and is
+// never written to; the other playlists still work.
+func TestUnreadablePlaylist(t *testing.T) {
+	e, a, _ := playlistSetup(t)
+	e.music.AddPlaylist(model.Playlist{ID: "X1", Name: "Broken", Editable: true, Err: "Can't get object. (-1728)"})
+	e.snapshot()
+	c, err := e.app.PlaylistChoices(a.ID)
+	if err != nil || len(c.Playlists) != 2 || c.Playlists[1].Err == "" {
+		t.Fatalf("choices = %+v, %v", c, err)
+	}
+	var ue model.ErrPlaylistUnreadable
+	if err := e.app.AddToPlaylist(e.ctx, []model.TrackID{a.ID}, "X1"); !errors.As(err, &ue) || ue.Name != "Broken" {
+		t.Fatalf("add = %v", err)
+	}
+	if calls := e.music.CallsOf(music.OpPlAdd); len(calls) != 0 {
+		t.Fatalf("wrote: %+v", calls)
+	}
+	if _, err := e.app.SetPlaylists(e.ctx, a.ID, nil); err != nil {
+		t.Fatalf("set = %v", err)
+	}
+	if got := e.music.Members("P1"); len(got) != 0 {
+		t.Fatalf("P1 = %v", got)
+	}
+}

@@ -97,6 +97,18 @@ func (e ErrNotEditable) Error() string {
 	return fmt.Sprintf("playlist %s cannot be edited", e.PlaylistID)
 }
 
+// ErrPlaylistUnreadable: the last snapshot could not read the playlist's
+// tracks, so it is not written to until a snapshot reads it.
+type ErrPlaylistUnreadable struct {
+	PlaylistID string
+	Name       string
+	Reason     string // the read's error
+}
+
+func (e ErrPlaylistUnreadable) Error() string {
+	return fmt.Sprintf("playlist %q could not be read from Music: %s", e.Name, e.Reason)
+}
+
 // ErrNotInMusic: the track has no Music entry.
 type ErrNotInMusic struct {
 	ID TrackID

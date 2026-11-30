@@ -49,6 +49,9 @@ type Playlist struct {
 	ID       string
 	Name     string
 	Editable bool // false for smart playlists and folders
+	// Err is why Music's read of this playlist's tracks failed; "" when it
+	// was read. Its members are then unknown, so it is not written to.
+	Err string
 }
 
 // MusicState is the availability of Apple Music as the app sees it.

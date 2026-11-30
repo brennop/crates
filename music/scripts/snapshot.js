@@ -3,7 +3,9 @@
 // Event per property, not per track.
 // argv: none.
 // Result: {"tracks": [{"id","location"}],
-//          "playlists": [{"id","name","smart","folder","special","parent","trackIDs"}],
+//          "playlists": [{"id","name","smart","folder","special","parent","trackIDs","error"?}],
+//          error, set only when the playlist's tracks could not be read:
+//          {"number","message"}, with trackIDs [].
 //          "ms": {"tracks": N, "playlists": N}}
 function main(argv, music) {
   const t0 = Date.now();
@@ -26,7 +28,14 @@ function main(argv, music) {
     let parent = null;
     try { parent = ref.parent.persistentID(); } catch (e) { parent = null; }
     p.parent = parent;
-    p.trackIDs = p.folder ? [] : playlistTrackIDs(ref);
+    // One playlist that cannot be read is reported with it, not thrown, so
+    // the rest of the library still loads.
+    try {
+      p.trackIDs = p.folder ? [] : playlistTrackIDs(ref);
+    } catch (e) {
+      p.trackIDs = [];
+      p.error = { number: e.errorNumber === undefined ? null : e.errorNumber, message: String(e.message || e) };
+    }
   }
   const t2 = Date.now();
   return { tracks: tracks, playlists: playlists, ms: { tracks: t1 - t0, playlists: t2 - t1 } };

@@ -288,6 +288,10 @@ type snapshotResult struct {
 		Smart    bool     `json:"smart"`
 		Special  string   `json:"special"`
 		TrackIDs []string `json:"trackIDs"`
+		Error    *struct {
+			Number  *int   `json:"number"`
+			Message string `json:"message"`
+		} `json:"error"`
 	} `json:"playlists"`
 }
 
@@ -303,7 +307,8 @@ func (c *OSA) Snapshot(ctx context.Context) (Snapshot, error) {
 }
 
 // buildSnapshot normalizes locations (Music returns them in NFD) and skips
-// tracks with none.
+// tracks with none. A playlist the script could not read keeps its error in
+// Err, with no members.
 func buildSnapshot(taken time.Time, res snapshotResult) Snapshot {
 	s := Snapshot{
 		Taken:   taken,
@@ -321,7 +326,14 @@ func buildSnapshot(taken time.Time, res snapshotResult) Snapshot {
 		s.Tracks[p] = t.ID
 	}
 	for _, p := range res.Playlists {
-		s.Playlists = append(s.Playlists, playlistOf(p.ID, p.Name, p.Smart, p.Special))
+		pl := playlistOf(p.ID, p.Name, p.Smart, p.Special)
+		if p.Error != nil {
+			pl.Err = p.Error.Message
+			if p.Error.Number != nil {
+				pl.Err = fmt.Sprintf("%s (%d)", p.Error.Message, *p.Error.Number)
+			}
+		}
+		s.Playlists = append(s.Playlists, pl)
 		s.Members[p.ID] = slices.Clone(p.TrackIDs)
 	}
 	return s

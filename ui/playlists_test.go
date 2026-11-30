@@ -315,3 +315,31 @@ func TestPlaylistDialogRefusesUnpromotable(t *testing.T) {
 		t.Errorf("status = %q", m.status)
 	}
 }
+
+// A playlist Music could not read shows its error in the dialog and cannot
+// be ticked; the rest of the dialog still works.
+func TestPlaylistDialogUnreadablePlaylist(t *testing.T) {
+	e := newEnv(t)
+	e.inMusic(e.file(e.master, "a.mp3"))
+	e.music.AddPlaylist(model.Playlist{ID: "x1", Name: "Broken", Editable: true, Err: "Can't get object. (-1728)"})
+	e.music.AddPlaylist(model.Playlist{ID: "p1", Name: "Warmup", Editable: true})
+	noErr(t, "refresh", run[RefreshResult](t, Refresh(e.ctx, e.app)).Err)
+	m := libraryWith(t, e)
+	openPlaylists(t, m)
+	if m.dialog == nil {
+		t.Fatalf("p did not open the dialog (status %q)", m.status)
+	}
+	if v := m.View().Content; !strings.Contains(v, "[!] Broken") || !strings.Contains(v, "Can't get object. (-1728)") || !strings.Contains(v, "[ ] Warmup") {
+		t.Errorf("view:\n%s", v)
+	}
+	feed(t, m, key("space")) // on Broken: nothing to tick
+	feed(t, m, key("down"))
+	feed(t, m, key("space"))
+	res, ok := closePlaylists(t, m)
+	if !ok || res.Err != nil {
+		t.Fatalf("save = %+v, %v", res, ok)
+	}
+	if len(e.music.Members("x1")) != 0 || len(e.music.Members("p1")) != 1 {
+		t.Fatalf("x1 = %v, p1 = %v", e.music.Members("x1"), e.music.Members("p1"))
+	}
+}
