@@ -50,6 +50,12 @@ type Library struct {
 	sortBy int  // index into sortOrders
 	inbox  bool // the table lists the inbox tracks instead of master
 
+	// views holds where each mode (keyed by inbox) was left, so i returns
+	// to the same track and scroll; modeRestore is the one the pending load
+	// puts back, nil when a load should keep the current selection.
+	views       map[bool]viewPos
+	modeRestore *viewPos
+
 	dialog *playlistDialog // nil when closed
 
 	analysis *analysisPanel // nil when closed; see analysis.go
@@ -89,6 +95,12 @@ type Library struct {
 type deletedRow struct {
 	id  model.TrackID
 	row int
+}
+
+// viewPos is where the cursor and the view were in one mode.
+type viewPos struct {
+	id       model.TrackID
+	row, top int
 }
 
 // sortOrder is one step of the s key's cycle: the field Query sorts on and
@@ -318,7 +330,7 @@ func (m *Library) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.table.SetColumns(m.cols)
 			return m, m.load() // setTracks keeps the cursor on the same track
 		case binding.Matches(msg, k.Inbox):
-			m.inbox = !m.inbox
+			m.switchMode()
 			return m, m.load()
 		case binding.Matches(msg, k.Promote):
 			if !m.inbox {
@@ -608,10 +620,30 @@ func (m *Library) deleted(sum app.DeleteSummary) {
 	}
 }
 
+// switchMode flips between master and inbox, remembering where the cursor
+// was so the next load of the other mode, and a later switch back, put it
+// where it was left.
+func (m *Library) switchMode() {
+	if m.views == nil {
+		m.views = map[bool]viewPos{}
+	}
+	m.views[m.inbox] = viewPos{id: m.selected(), row: m.cursor, top: m.top}
+	m.inbox = !m.inbox
+	p := m.views[m.inbox]
+	m.modeRestore = &p
+}
+
 // setTracks replaces the rows, keeping the cursor on the same track when it
-// is still listed, and plays whatever ends up selected.
+// is still listed, and plays whatever ends up selected. After a mode switch
+// it puts back the cursor and scroll the mode was left with, or the same
+// row if that track is gone.
 func (m *Library) setTracks(ts []model.Track) tea.Cmd {
-	keep := m.selected()
+	keep, fallback := m.selected(), m.afterDelete
+	if r := m.modeRestore; r != nil {
+		m.modeRestore = nil
+		keep, m.top = r.id, r.top
+		fallback = deletedRow{id: r.id, row: r.row}
+	}
 	m.tracks = ts
 	cursor, found := 0, false
 	for i, t := range ts {
@@ -620,8 +652,8 @@ func (m *Library) setTracks(ts []model.Track) tea.Cmd {
 			break
 		}
 	}
-	if !found && keep != 0 && keep == m.afterDelete.id {
-		cursor = max(min(m.afterDelete.row, len(ts)-1), 0)
+	if !found && keep != 0 && keep == fallback.id {
+		cursor = max(min(fallback.row, len(ts)-1), 0)
 	}
 	m.setCursor(cursor)
 	if m.requested == 0 {

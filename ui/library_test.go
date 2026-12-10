@@ -201,6 +201,46 @@ func TestLibraryInboxToggles(t *testing.T) {
 	}
 }
 
+func TestLibraryInboxKeepsPositions(t *testing.T) {
+	e := newEnv(t)
+	for _, n := range []string{"a.mp3", "b.mp3", "c.mp3"} {
+		e.file(e.master, n)
+	}
+	for _, n := range []string{"x.mp3", "y.mp3"} {
+		e.file(e.inbox, n)
+	}
+	m := New(e.ctx, e.app, e.bus).(*Library)
+	feed(t, m, tea.WindowSizeMsg{Width: 120, Height: 20})
+	reload(t, m)
+
+	toggle := func() {
+		t.Helper()
+		loaded, ok := find[libraryLoaded](feed(t, m, tea.KeyPressMsg{Code: 'i', Text: "i"}))
+		if !ok {
+			t.Fatal("i: no load")
+		}
+		feed(t, m, loaded)
+	}
+	m.setCursor(2)
+	master := m.selected()
+
+	toggle()
+	if m.cursor != 0 {
+		t.Fatalf("first visit to the inbox: cursor = %d, want 0", m.cursor)
+	}
+	m.setCursor(1)
+	inbox := m.selected()
+
+	toggle()
+	if m.selected() != master {
+		t.Errorf("back in master: cursor on row %d, want the track left selected", m.cursor)
+	}
+	toggle()
+	if m.selected() != inbox {
+		t.Errorf("back in the inbox: cursor on row %d, want the track left selected", m.cursor)
+	}
+}
+
 func TestLibraryPromote(t *testing.T) {
 	e := newEnv(t)
 	m0 := e.file(e.master, "taken.mp3")
