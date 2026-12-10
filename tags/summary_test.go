@@ -56,6 +56,10 @@ func TestSummaryDuration(t *testing.T) {
 		"cbr-bare":  {Frames: 200},
 		"xing":      {Tag: fixture.ID3v23, Summary: fixture.Full, Frames: 10, Xing: true},
 		"xing-lies": {Tag: fixture.ID3v24, Frames: 10, Xing: true, XingFrames: 500},
+		// VBR with no Xing header: the 32 kbit/s first frame must not set
+		// the rate for the rest.
+		"vbr-no-xing":    {Tag: fixture.ID3v24, Frames: 200, LowFirst: true},
+		"vbr-no-xing-v1": {Tag: fixture.ID3v1, Frames: 200, LowFirst: true},
 	}
 	for name, o := range cases {
 		t.Run(name, func(t *testing.T) {

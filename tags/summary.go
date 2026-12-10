@@ -19,10 +19,11 @@ import (
 // Summary reads the tag summary and the audio duration of one MP3 (or the
 // tags of a FLAC, whose duration is 0) natively,
 // with no process per file. A file with no tags is not an error: it returns
-// an empty summary. A tag that cannot be parsed is. Duration is best effort:
-// from the Xing header when there is one, otherwise assuming constant
-// bitrate; it is 0 when no MPEG-1 Layer III frame is found, and mpv corrects
-// it on first play.
+// an empty summary. A tag that cannot be parsed is. Duration comes from the
+// Xing header when there is one; without one it is counted frame by frame,
+// since the first frame's bitrate says nothing about a VBR file's length. It
+// is 0 when no MPEG Layer III frame is found, and mpv fills it in on first
+// play.
 func Summary(path string) (model.TagSummary, time.Duration, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -132,7 +133,10 @@ func parseBPM(v string) float64 {
 }
 
 // duration computes the audio length, skipping a leading ID3v2 tag and a
-// trailing ID3v1 tag. It returns 0 when it cannot tell.
+// trailing ID3v1 tag. A file with a Xing header takes its frame count from
+// there. Without one, ComputeAudioDuration assumes constant bitrate from the
+// first frame, which for a VBR file can be off by a factor of ten, so the
+// frames are counted instead. It returns 0 when it cannot tell.
 func duration(f *os.File, fi os.FileInfo) time.Duration {
 	header, err := id3v2Length(f)
 	if err != nil {
@@ -145,11 +149,51 @@ func duration(f *os.File, fi os.FileInfo) time.Duration {
 			footer = mpeg.ID3v1Length
 		}
 	}
-	d, _, err := mpeg.ComputeAudioDuration(f, fi, header, footer)
+	d, vbr, err := mpeg.ComputeAudioDuration(f, fi, header, footer)
 	if err != nil || d < 0 {
 		return 0
 	}
+	if vbr == nil { // no Xing header: d is a constant-bitrate guess
+		return countFrames(f, header, fi.Size()-footer)
+	}
 	return d
+}
+
+// maxSyncSearch is how far countFrames looks for the next frame header when
+// one does not parse, as far as ComputeAudioDuration looks for the first.
+const maxSyncSearch = 8192
+
+// countFrames adds up the play time of the frames between start and end,
+// stepping from header to header. Where a header does not parse it searches
+// forward byte by byte for the next one; when none is near, it stops and
+// returns what it has counted.
+func countFrames(f *os.File, start, end int64) time.Duration {
+	var total time.Duration
+	pos := start
+	for pos < end {
+		fi, at := nextFrame(f, pos, end)
+		if fi == nil {
+			break
+		}
+		size := fi.Size()
+		if size <= 0 || at+size > end {
+			break
+		}
+		total += time.Duration(fi.SamplesPerFrame) * time.Second / time.Duration(fi.SampleRate)
+		pos = at + size
+	}
+	return total
+}
+
+// nextFrame returns the first frame header at or after pos, within
+// maxSyncSearch bytes and before end, and its offset.
+func nextFrame(f *os.File, pos, end int64) (*mpeg.FrameInfo, int64) {
+	for at := pos; at < pos+maxSyncSearch && at+4 <= end; at++ {
+		if fi, err := mpeg.ReadFrameInfo(f, at); err == nil {
+			return fi, at
+		}
+	}
+	return nil, 0
 }
 
 // id3v2Length returns the size of the ID3v2 tag at the start of f, header

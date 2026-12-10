@@ -17,7 +17,8 @@ import (
 // or when the summary reader changes what it reads from unchanged files: the
 // next start then deletes the cache and rebuilds it with a full scan.
 // 3: comments of iTunes-tagged files no longer read as "iTunPGAP".
-const schemaVersion = 3
+// 4: MP3s without a Xing header have their frames counted for the duration.
+const schemaVersion = 4
 
 var createStatements = []string{
 	`CREATE TABLE schema_version (version INTEGER NOT NULL)`,

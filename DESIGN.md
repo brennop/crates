@@ -19,7 +19,7 @@ The earlier design had fourteen problems, listed most severe first. The first fi
 | 9 | Nothing handled Music not running or a denied automation permission | `Unavailable` state; detect error -1743; `autolaunch` flag |
 | 10 | fsnotify on macOS holds one descriptor per file in a watched directory | Polling sweeps |
 | 11 | A queue of paths inside mpv goes stale when files move | App-owned queue of `TrackID` |
-| 12 | The native reader and kid3 can disagree on frames, and ID3 tags rarely carry a duration | Native reader for list columns, kid3 for the editor; duration from the Xing header, corrected by mpv |
+| 12 | The native reader and kid3 can disagree on frames, and ID3 tags rarely carry a duration | Native reader for list columns, kid3 for the editor; duration from the Xing header, or counted frame by frame when there is none |
 | 13 | `time-pos` events flood the UI, and a slow UI could block producers | Throttled state events; two delivery classes |
 | 14 | Trash is not always available: `/usr/bin/trash` ships only from macOS 15 | `delete_mode` setting; Finder fallback |
 
@@ -135,7 +135,7 @@ The `library` package owns the only copy of the index and is its only writer. Ev
 List columns come from a fast native reader. The tag editor reads and writes through kid3-cli, so what the editor shows is exactly what kid3 will save.
 
 - **Summary, in bulk.** A native Go ID3 reader (for example `dhowden/tag`, read-only) fills `TagSummary` during scans, including comment (`Comment()`), BPM and key (`TBPM`, `TKEY` from `Raw()`). No process per file.
-- **Duration.** Returned by `Summary` along with the tags. Best effort at scan time from the MP3's Xing header, for example with `ComputeAudioDuration` in [derat/mpeg](https://pkg.go.dev/codeberg.org/derat/mpeg), which assumes constant bitrate when there is no Xing header. mpv corrects it the first time the track plays.
+- **Duration.** Returned by `Summary` along with the tags, at scan time. From the MP3's Xing header with `ComputeAudioDuration` in [derat/mpeg](https://pkg.go.dev/codeberg.org/derat/mpeg). Without a Xing header that function assumes constant bitrate from the first frame, which can be off tenfold for a VBR file, so `Summary` counts the frames instead with `mpeg.ReadFrameInfo`. When no frame is found the duration is 0 and mpv fills it in the first time the track plays.
 - **Full tags, one file.** Opening the editor makes one kid3-cli call. kid3-cli takes commands as JSON objects such as `{"method":"get","params":["artist",2]}` and answers in JSON, so there is no text scraping ([Kid3 handbook](https://kid3.sourceforge.io/kid3_en.html)).
 - **Write.** One kid3-cli invocation per edit, one `-c` per changed frame; kid3 runs them in order and saves at the end. Check the exit status and the JSON `error` object, and wrap the call in a context timeout.
 - **Same value on many files.** One call with all the paths; kid3 selects them and applies the command to the selection.

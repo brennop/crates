@@ -52,6 +52,10 @@ type Options struct {
 	// ITunes writes the iTunPGAP, iTunNORM and iTunSMPB comment frames
 	// iTunes adds, ahead of the comment, as iTunes-tagged files have them.
 	ITunes bool
+	// LowFirst makes the first audio frame a 32 kbit/s one, so the file is
+	// VBR and a reader that assumes the first frame's bitrate for the whole
+	// file overstates its length about fourfold.
+	LowFirst bool
 }
 
 func (o Options) frames() int {
@@ -90,6 +94,10 @@ func MP3(o Options) []byte {
 	}
 	silent := silentFrame()
 	for i := 0; i < n; i++ {
+		if i == 0 && o.LowFirst {
+			b.Write(lowFrame())
+			continue
+		}
 		b.Write(silent)
 	}
 	if o.Tag == ID3v1 {
@@ -107,6 +115,16 @@ var frameHeader = [4]byte{0xFF, 0xFB, 0x90, 0xC0}
 func silentFrame() []byte {
 	f := make([]byte, FrameSize)
 	copy(f, frameHeader[:])
+	return f
+}
+
+// lowFrameSize is 144 * 32000 / 44100, no padding.
+const lowFrameSize = 104
+
+// lowFrame is a silent frame like silentFrame at 32 kbit/s.
+func lowFrame() []byte {
+	f := make([]byte, lowFrameSize)
+	copy(f, []byte{0xFF, 0xFB, 0x10, 0xC0})
 	return f
 }
 
