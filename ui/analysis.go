@@ -13,8 +13,6 @@ import (
 	"charm.land/lipgloss/v2"
 	"charm.land/lipgloss/v2/table"
 
-	"github.com/dustin/go-humanize"
-
 	"github.com/brennop/crates/analysis"
 	"github.com/brennop/crates/model"
 )
@@ -165,7 +163,7 @@ func (p *analysisPanel) view(width int, spin string) string {
 	valueW := max(inner-analysisLabel, 5)
 	rows := [][]string{
 		{"File", fitLine(filepath.Base(p.track.Path), valueW)},
-		{"Size", humanize.IBytes(uint64(max(p.track.Size, 0)))},
+		{"Size", fileSize(p.track.Size)},
 	}
 	for _, job := range analysis.Jobs {
 		r, ok := p.results[job]
@@ -199,6 +197,20 @@ func (p *analysisPanel) view(width int, spin string) string {
 		Rows(rows...)
 	body := strings.Split(t.Render(), "\n")
 	return dialogBox(inner, "Analysis · "+trackName(p.track), body, analysisClose)
+}
+
+// fileSize writes n bytes in IEC units with one decimal ("12.3 MiB").
+// humanize.IBytes drops the decimal from 10 up, so it cannot be used here.
+func fileSize(n int64) string {
+	f, unit := float64(max(n, 0)), 0
+	for f >= 1024 && unit < 4 {
+		f /= 1024
+		unit++
+	}
+	if unit == 0 {
+		return fmt.Sprintf("%d B", max(n, 0))
+	}
+	return fmt.Sprintf("%.1f %ciB", f, "KMGT"[unit-1])
 }
 
 // resultLines writes a finished job's findings, one line each.
