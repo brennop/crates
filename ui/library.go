@@ -695,19 +695,12 @@ func (m *Library) row(t model.Track, selected bool) table.Row {
 	if title == "" {
 		title = filepath.Base(t.Path)
 	}
-	mark := "  "
-	if t.ID == m.player.TrackID && !m.player.Idle {
-		mark = "▶ "
-		if m.player.Paused {
-			mark = "‖ "
-		}
-	}
 	bpm, _ := s.Field(model.FieldBPM)
 	key := s.Key
 	if c, ok := model.ParseCamelot(key); ok {
 		key = c.String()
 	}
-	row := table.Row{mark + title, s.Artist, s.Genre, key, bpm, clock(t.Duration), oneLine(s.Comment)}
+	row := table.Row{title, s.Artist, s.Genre, key, bpm, clock(t.Duration), oneLine(s.Comment)}
 	for i := range row {
 		w := 0
 		if i < len(m.cols) {
@@ -800,9 +793,10 @@ func (m *Library) playingName() string {
 			break
 		}
 	}
-	state := "▶"
+	// The button shows what space does next, as in any player.
+	state := "‖"
 	if p.Paused {
-		state = "‖"
+		state = "▶"
 	}
 	return state + " " + name
 }
