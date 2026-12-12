@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	binding "charm.land/bubbles/v2/key"
@@ -11,6 +12,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"charm.land/lipgloss/v2/table"
+
+	"github.com/dustin/go-humanize"
 
 	"github.com/brennop/crates/analysis"
 	"github.com/brennop/crates/model"
@@ -160,7 +163,10 @@ func (p *analysisPanel) pending() bool {
 func (p *analysisPanel) view(width int, spin string) string {
 	inner := min(analysisInner, max(width-dialogChrome, 20))
 	valueW := max(inner-analysisLabel, 5)
-	var rows [][]string
+	rows := [][]string{
+		{"File", fitLine(filepath.Base(p.track.Path), valueW)},
+		{"Size", humanize.IBytes(uint64(max(p.track.Size, 0)))},
+	}
 	for _, job := range analysis.Jobs {
 		r, ok := p.results[job]
 		var lines []string
