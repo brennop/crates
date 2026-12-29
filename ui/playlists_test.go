@@ -448,3 +448,39 @@ func TestOrphansWaitsForPlaylists(t *testing.T) {
 		t.Fatalf("title once loaded:\n%s", v)
 	}
 }
+
+func TestOrphansKeepsClosestTrack(t *testing.T) {
+	e := newEnv(t)
+	var trs []model.Track
+	for _, n := range []string{"a", "b", "c", "d", "e", "f"} {
+		trs = append(trs, e.inMusic(e.fileWith(n+".mp3", model.TagSummary{Title: n, Artist: n})))
+	}
+	// Left in no playlist: a, b and f.
+	e.music.AddPlaylist(model.Playlist{ID: "p1", Name: "Warmup", Editable: true},
+		trs[2].MusicID, trs[3].MusicID, trs[4].MusicID)
+	noErr(t, "refresh", run[RefreshResult](t, Refresh(e.ctx, e.app)).Err)
+	m := libraryWith(t, e)
+	press := func() {
+		t.Helper()
+		loaded, ok := find[libraryLoaded](feed(t, m, key("o")))
+		if !ok {
+			t.Fatal("o: no load")
+		}
+		feed(t, m, loaded)
+	}
+
+	// From each row: the track itself, or the closest one left, the
+	// following one on a tie.
+	for from, want := range []int{0, 1, 1, 5, 5, 5} {
+		m.setCursor(from)
+		press()
+		if len(m.tracks) != 3 || m.selected() != trs[want].ID {
+			t.Errorf("o on row %d: cursor on row %d of %d, want track %q", from, m.cursor, len(m.tracks), trs[want].Summary.Title)
+		}
+		// Showing all again stays on that track.
+		press()
+		if len(m.tracks) != 6 || m.cursor != want {
+			t.Errorf("o again: cursor on row %d of %d, want %d", m.cursor, len(m.tracks), want)
+		}
+	}
+}

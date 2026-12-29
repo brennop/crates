@@ -682,19 +682,42 @@ func (m *Library) switchMode() {
 	m.modeRestore = &p
 }
 
+// nearest returns the row in ts of the track closest to the cursor in the
+// current rows, the following one on a tie. It is 0 when ts has none of them.
+func (m *Library) nearest(ts []model.Track) int {
+	rows := make(map[model.TrackID]int, len(ts))
+	for i, t := range ts {
+		rows[t.ID] = i
+	}
+	for d := range m.tracks {
+		for _, i := range []int{m.cursor + d, m.cursor - d} {
+			if i < 0 || i >= len(m.tracks) {
+				continue
+			}
+			if row, ok := rows[m.tracks[i].ID]; ok {
+				return row
+			}
+		}
+	}
+	return 0
+}
+
 // setTracks replaces the rows, keeping the cursor on the same track when it
-// is still listed, and plays whatever ends up selected. After a mode switch
+// is still listed, or else on the closest one that is (as when o filters it
+// out), and plays whatever ends up selected. After a mode switch
 // it puts back the cursor and scroll the mode was left with, or the same
 // row if that track is gone.
 func (m *Library) setTracks(ts []model.Track) tea.Cmd {
 	keep, fallback := m.selected(), m.afterDelete
+	cursor := m.nearest(ts)
 	if r := m.modeRestore; r != nil {
 		m.modeRestore = nil
 		keep, m.top = r.id, r.top
 		fallback = deletedRow{id: r.id, row: r.row}
+		cursor = 0
 	}
 	m.tracks = ts
-	cursor, found := 0, false
+	found := false
 	for i, t := range ts {
 		if t.ID == keep {
 			cursor, found = i, true
