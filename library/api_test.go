@@ -1,6 +1,7 @@
 package library
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -195,4 +196,33 @@ func TestSweepDuringPromote(t *testing.T) {
 		t.Fatalf("master sweep removed the promoted track: %+v", got)
 	}
 
+}
+
+func TestSetMusicIDsPublishesOnce(t *testing.T) {
+	e := newEnv(t)
+	l := e.open()
+	ids := map[model.TrackID]string{999: "gone"}
+	for _, name := range []string{"a.mp3", "b.mp3", "c.mp3"} {
+		tr, err := l.Upsert(model.Track{Path: filepath.Join(e.master, name), Size: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[tr.ID] = "M" + name
+	}
+	n := e.sink.count(isChanged)
+	if err := l.SetMusicIDs(ids); !errors.Is(err, ErrUnknownTrack) {
+		t.Fatalf("err = %v, want ErrUnknownTrack for the missing track", err)
+	}
+	if got := e.sink.count(isChanged) - n; got != 1 {
+		t.Errorf("published %d TracksChanged for 3 tracks, want 1", got)
+	}
+	for id, want := range ids {
+		if ts := l.Get(id); id != 999 && ts[0].MusicID != want {
+			t.Errorf("track %d: MusicID = %q, want %q", id, ts[0].MusicID, want)
+		}
+	}
+	delete(ids, 999)
+	if err := l.SetMusicIDs(ids); err != nil || e.sink.count(isChanged) != n+1 {
+		t.Errorf("setting the same IDs again: err = %v, or it published", err)
+	}
 }

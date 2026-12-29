@@ -211,25 +211,25 @@ func (a *App) match() (toAdd []model.TrackID, ok bool) {
 	}
 	a.mmu.Unlock()
 
+	set := map[model.TrackID]string{}
 	for _, t := range a.lib.MasterTracks() {
 		k := pathnorm.Key(t.Path, cs)
 		e, found := entries[k]
 		delete(entries, k)
 		if found {
 			if t.MusicID != e.id {
-				if err := a.lib.SetMusicID(t.ID, e.id); err != nil {
-					a.report("set Music ID", err)
-				}
+				set[t.ID] = e.id
 			}
 			continue
 		}
 		if t.MusicID != "" {
 			// The entry is gone from Music (deleted there); re-add the file.
-			if err := a.lib.SetMusicID(t.ID, ""); err != nil {
-				a.report("clear Music ID", err)
-			}
+			set[t.ID] = ""
 		}
 		toAdd = append(toAdd, t.ID)
+	}
+	if err := a.lib.SetMusicIDs(set); err != nil {
+		a.report("set Music IDs", err)
 	}
 	sort.Slice(toAdd, func(i, j int) bool { return toAdd[i] < toAdd[j] })
 

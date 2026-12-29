@@ -239,6 +239,28 @@ func (l *Library) SetMusicID(id model.TrackID, musicID string) error {
 	return nil
 }
 
+// SetMusicIDs is SetMusicID for many tracks, published as one TracksChanged:
+// at startup every master track gets its ID at once, and an event each would
+// make the UI reload the list once per track. A track that is gone is
+// skipped and reported in the error; the rest are still set.
+func (l *Library) SetMusicIDs(ids map[model.TrackID]string) error {
+	var changed []model.Track
+	var errs []error
+	for id, musicID := range ids {
+		t, ok, err := l.idx.setMusicID(id, musicID)
+		switch {
+		case err != nil:
+			errs = append(errs, fmt.Errorf("track %d: %w", id, err))
+		case ok:
+			changed = append(changed, t)
+		}
+	}
+	if len(changed) > 0 {
+		l.sink.Publish(events.TracksChanged{Tracks: changed})
+	}
+	return errors.Join(errs...)
+}
+
 // MasterTracks returns copies of every master track.
 func (l *Library) MasterTracks() []model.Track { return l.idx.under(l.roots[0]) }
 
