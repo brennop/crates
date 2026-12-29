@@ -235,7 +235,8 @@ The playlist editor works on one track and edits a set, and the app decides what
 
 Runs after each Music snapshot and each master sweep, and only with a snapshot newer than the sweep.
 
-- **`MusicID`s come from the snapshot.** The cache does not store them; each pass attaches them by path, and clears one whose entry is gone from Music. Refresh and focus sweep master first and read the snapshot second, so the snapshot is the newer one.
+- **The last snapshot is cached.** It is saved in the library cache after each read and playlist write, so playlists show at once on launch and while Music is closed. A cached snapshot is only shown: reconciling, the playlist editor and playlist writes wait for one read this session.
+- **`MusicID`s come from the snapshot.** The track cache does not store them; each pass attaches them by path, and clears one whose entry is gone from Music. Refresh and focus sweep master first and read the snapshot second, so the snapshot is the newer one.
 - **Master track with no `MusicID`:** `add`, verify the location, store the ID.
 - **Promoted tracks go first.** Promote hands its track to the reconciler, which adds it at once, without waiting for a snapshot newer than the sweep. This is safe because `add` is idempotent; the snapshot rule only guards the bulk match of master against Music.
 - **Music entry inside master whose file is missing:** emit `DeadEntry`. Never auto-delete.

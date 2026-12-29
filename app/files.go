@@ -296,6 +296,7 @@ func (a *App) delete(ctx context.Context, id model.TrackID) error {
 		a.mmu.Lock()
 		a.snap.RemoveTrack(t.MusicID)
 		a.mmu.Unlock()
+		a.saveSnapshot()
 		a.bus.Publish(events.PlaylistsChanged{})
 		if err := a.lib.SetMusicID(id, ""); err != nil {
 			a.report("clear Music ID", err)

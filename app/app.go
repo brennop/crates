@@ -81,6 +81,12 @@ type App struct {
 	mmu     sync.Mutex
 	snap    music.Snapshot
 	snapErr error // why the last snapshot read failed; nil after one that worked
+	// fresh is set once Music was read this session. Until then snap is the
+	// last session's, from the cache: good enough to show, not to write from.
+	fresh bool
+
+	readMu sync.Mutex // one snapshot read at a time; taken after opMu, before mmu
+	saveMu sync.Mutex // orders snapshot saves; taken before mmu
 
 	// The reconciler. musicOn is fixed at New.
 	musicOn bool
@@ -171,6 +177,9 @@ func New(cfg Config) (*App, error) {
 		a.analyzer = analysis.New(analysis.Options{})
 	}
 	a.runJob = a.analyzer.Run
+	if a.musicOn {
+		a.loadSnapshot()
+	}
 	p, err := cfg.NewPlayer(a)
 	if err != nil {
 		cancel()

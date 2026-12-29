@@ -20,10 +20,10 @@ func (a *App) Playlists() []model.Playlist {
 	return slices.Clone(a.snap.Playlists)
 }
 
-// PlaylistsLoaded reports whether Music's playlists have been read since
-// launch; until then no track looks like it is in one. When they have not
-// and the last try failed, err says why; a nil err means the first read is
-// still to finish.
+// PlaylistsLoaded reports whether Music's playlists are known, from this
+// session or the cached last one; until then no track looks like it is in
+// one. When they are not and the last try failed, err says why; a nil err
+// means the first read is still to finish.
 func (a *App) PlaylistsLoaded() (ok bool, err error) {
 	a.mmu.Lock()
 	defer a.mmu.Unlock()
@@ -56,7 +56,9 @@ type PlaylistChoices struct {
 	Promotes  bool             // saving promotes the track (an inbox track)
 }
 
-// PlaylistChoices reads the snapshot; it makes no Music call. For an inbox
+// PlaylistChoices reads the snapshot. Before the first read of the session
+// it waits for that one, or makes it: the editor saves the whole set, so old
+// choices could undo a change made in Music. For an inbox
 // track it returns CheckPromote's error, so a track that cannot be promoted
 // is refused before anything is picked.
 func (a *App) PlaylistChoices(id model.TrackID) (PlaylistChoices, error) {
@@ -70,6 +72,9 @@ func (a *App) PlaylistChoices(id model.TrackID) (PlaylistChoices, error) {
 			return PlaylistChoices{}, err
 		}
 		c.Promotes = true
+	}
+	if err := a.freshSnapshot(a.ctx); err != nil {
+		return PlaylistChoices{}, err
 	}
 	mid := a.knownMusicID(t)
 	a.mmu.Lock()
@@ -106,6 +111,11 @@ func (a *App) SetPlaylists(ctx context.Context, id model.TrackID, want []string)
 		if len(want) == 0 {
 			return false, nil
 		}
+	}
+	if err := a.freshSnapshot(ctx); err != nil {
+		return false, err
+	}
+	if t.Role == model.Inbox {
 		if err := a.promote(ctx, id); err != nil {
 			return false, err
 		}
@@ -170,6 +180,9 @@ func (a *App) RemoveFromPlaylist(ctx context.Context, ids []model.TrackID, playl
 // (inMusic); on remove, a track Music has no entry for is an error. It is
 // the one playlist write. Callers hold opMu.
 func (a *App) editPlaylistLocked(ctx context.Context, ids []model.TrackID, playlistID string, add bool) error {
+	if err := a.freshSnapshot(ctx); err != nil {
+		return err
+	}
 	a.mmu.Lock()
 	p, ok := a.snap.Playlist(playlistID)
 	members := slices.Clone(a.snap.Members[playlistID])
@@ -230,6 +243,7 @@ func (a *App) editPlaylistLocked(ctx context.Context, ids []model.TrackID, playl
 	a.mmu.Lock()
 	a.snap.SetMembers(playlistID, got)
 	a.mmu.Unlock()
+	a.saveSnapshot()
 	a.bus.Publish(events.PlaylistsChanged{})
 	return nil
 }
@@ -237,16 +251,24 @@ func (a *App) editPlaylistLocked(ctx context.Context, ids []model.TrackID, playl
 // refreshSnapshot reads a new Music snapshot, publishes PlaylistsChanged
 // and asks the reconciler for a pass.
 func (a *App) refreshSnapshot(ctx context.Context) error {
+	a.readMu.Lock()
+	defer a.readMu.Unlock()
+	return a.readSnapshot(ctx)
+}
+
+// readSnapshot is refreshSnapshot for callers that hold readMu.
+func (a *App) readSnapshot(ctx context.Context) error {
 	s, err := a.music.Snapshot(ctx)
 	a.mmu.Lock()
 	a.snapErr = err
 	if err == nil {
-		a.snap = s
+		a.snap, a.fresh = s, true
 	}
 	a.mmu.Unlock()
 	if err != nil {
 		return err
 	}
+	a.saveSnapshot()
 	a.bus.Publish(events.PlaylistsChanged{})
 	a.kickReconciler()
 	return nil

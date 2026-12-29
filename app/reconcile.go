@@ -200,7 +200,7 @@ func (a *App) match() (toAdd []model.TrackID, ok bool) {
 	entries := map[string]entry{}
 	a.mmu.Lock()
 	taken := a.snap.Taken
-	if taken.IsZero() || !taken.After(swept) {
+	if !a.fresh || !taken.After(swept) {
 		a.mmu.Unlock()
 		return nil, false
 	}
@@ -312,7 +312,11 @@ func (a *App) knownMusicID(t model.Track) string {
 // (ErrAddsHeld). A track that is not in master and has no ID gives
 // ErrNotInMusic. Callers hold opMu.
 func (a *App) inMusic(ctx context.Context, t model.Track) (string, error) {
-	if mid := a.knownMusicID(t); mid != "" {
+	mid := t.MusicID
+	if mid == "" && a.isFresh() { // a cached snapshot may name a deleted entry
+		mid = a.knownMusicID(t)
+	}
+	if mid != "" {
 		if t.MusicID == "" {
 			a.storeMusicID(t, mid)
 		}

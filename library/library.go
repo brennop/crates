@@ -261,6 +261,13 @@ func (l *Library) SetMusicIDs(ids map[model.TrackID]string) error {
 	return errors.Join(errs...)
 }
 
+// SaveBlob stores data in the cache under name, for the app to read back on
+// the next start. Like the rest of the cache it may be lost at any time.
+func (l *Library) SaveBlob(name string, data []byte) error { return l.cache.saveBlob(name, data) }
+
+// Blob returns what SaveBlob last stored under name, or nil.
+func (l *Library) Blob(name string) ([]byte, error) { return l.cache.blob(name) }
+
 // MasterTracks returns copies of every master track.
 func (l *Library) MasterTracks() []model.Track { return l.idx.under(l.roots[0]) }
 

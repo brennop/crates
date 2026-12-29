@@ -69,7 +69,10 @@ func openCache(path string) (*cache, []model.Track, error) {
 	}
 	c, tracks, err := openAndRead(path)
 	if err == nil {
-		return c, tracks, nil
+		if err = c.createBlobs(); err == nil {
+			return c, tracks, nil
+		}
+		c.close()
 	}
 	if err := removeCacheFiles(path); err != nil {
 		return nil, nil, fmt.Errorf("cache: %w", err)
@@ -78,7 +81,35 @@ func openCache(path string) (*cache, []model.Track, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("cache: %w", err)
 	}
+	if err := c.createBlobs(); err != nil {
+		c.close()
+		return nil, nil, fmt.Errorf("cache: %w", err)
+	}
 	return c, nil, nil
+}
+
+// createBlobs adds the blobs table, which holds what other packages cache
+// here. It is not in createStatements so that a cache from before it gains
+// the table without a new schemaVersion, which would cost a full scan.
+func (c *cache) createBlobs() error {
+	_, err := c.db.Exec(`CREATE TABLE IF NOT EXISTS blobs (name TEXT PRIMARY KEY, data BLOB NOT NULL)`)
+	return err
+}
+
+func (c *cache) saveBlob(name string, data []byte) error {
+	_, err := c.db.Exec(`INSERT INTO blobs (name, data) VALUES (?, ?)
+		ON CONFLICT(name) DO UPDATE SET data = excluded.data`, name, data)
+	return err
+}
+
+// blob returns nil when there is none by that name.
+func (c *cache) blob(name string) ([]byte, error) {
+	var data []byte
+	err := c.db.QueryRow(`SELECT data FROM blobs WHERE name = ?`, name).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return data, err
 }
 
 func openAndRead(path string) (*cache, []model.Track, error) {
