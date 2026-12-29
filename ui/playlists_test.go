@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"charm.land/bubbles/v2/list"
+	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/brennop/crates/events"
@@ -404,4 +405,46 @@ func TestOrphansFilter(t *testing.T) {
 
 	press("o")
 	listed("o again", a.ID, b.ID, c.ID)
+}
+
+func TestOrphansWaitsForPlaylists(t *testing.T) {
+	e := newEnv(t)
+	a := e.inMusic(e.file(e.master, "a.mp3"))
+	e.file(e.master, "b.mp3")
+	e.music.AddPlaylist(model.Playlist{ID: "p1", Name: "Warmup", Editable: true}, a.MusicID)
+	m := libraryWith(t, e)
+
+	// Playlists not read yet: the whole list, marked as loading.
+	loaded, _ := find[libraryLoaded](feed(t, m, key("o")))
+	tick, ok := find[spinner.TickMsg](feed(t, m, loaded))
+	if !ok {
+		t.Fatal("loading did not start the spinner")
+	}
+	if v := m.View().Content; !strings.Contains(v, "Library · 2 tracks") || !strings.Contains(v, "loading playlists") {
+		t.Fatalf("title while loading:\n%s", v)
+	}
+
+	// A failed read says why, and the spinner stops.
+	e.music.SetRunning(false)
+	if run[RefreshResult](t, Refresh(e.ctx, e.app)).Err == nil {
+		t.Fatal("refresh worked with Music closed")
+	}
+	if v := m.View().Content; strings.Contains(v, "loading playlists") || !strings.Contains(v, "cannot filter by playlist") {
+		t.Fatalf("title after a failed read:\n%s", v)
+	}
+	if _, cmd := m.Update(tick); cmd != nil || m.spinning {
+		t.Error("spinner kept ticking after a failed read")
+	}
+
+	// Once they are read the list narrows by itself.
+	e.music.SetRunning(true)
+	noErr(t, "refresh", run[RefreshResult](t, Refresh(e.ctx, e.app)).Err)
+	loaded, ok = find[libraryLoaded](exec(m.handleEvent(events.PlaylistsChanged{})))
+	if !ok {
+		t.Fatal("PlaylistsChanged did not reload")
+	}
+	feed(t, m, loaded)
+	if v := m.View().Content; !strings.Contains(v, "In no playlist · 1 tracks") || strings.Contains(v, "loading playlists") {
+		t.Fatalf("title once loaded:\n%s", v)
+	}
 }

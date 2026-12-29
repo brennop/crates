@@ -54,6 +54,10 @@ type Library struct {
 	// orphans limits the master table to tracks in no editable playlist.
 	// The inbox ignores it: its tracks are never in one.
 	orphans bool
+	// unfiltered is set when orphans is on but the rows are still the whole
+	// library, because Music's playlists were not read yet. The
+	// PlaylistsChanged that follows the read reloads them.
+	unfiltered bool
 
 	// views holds where each mode (keyed by inbox) was left, so i returns
 	// to the same track and scroll; modeRestore is the one the pending load
@@ -134,6 +138,8 @@ type libraryLoaded struct {
 	gen    uint64
 	tracks []model.Track
 	err    error
+
+	unfiltered bool // see Library.unfiltered
 }
 
 // playTick fires playDelay after a cursor move.
@@ -186,14 +192,18 @@ func (m *Library) load() tea.Cmd {
 		if err != nil {
 			return libraryLoaded{gen: gen, err: err}
 		}
-		tracks := a.Tracks(ids)
+		tracks, unfiltered := a.Tracks(ids), false
 		if role == model.Master {
 			tracks = withArtist(tracks)
 			if orphans {
-				tracks = inNoPlaylist(a, tracks)
+				if ok, _ := a.PlaylistsLoaded(); ok {
+					tracks = inNoPlaylist(a, tracks)
+				} else {
+					unfiltered = true
+				}
 			}
 		}
-		return libraryLoaded{gen: gen, tracks: tracks}
+		return libraryLoaded{gen: gen, tracks: tracks, unfiltered: unfiltered}
 	}
 }
 
@@ -412,7 +422,8 @@ func (m *Library) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = "library: " + msg.err.Error()
 			return m, nil
 		}
-		return m, m.setTracks(msg.tracks)
+		m.unfiltered = msg.unfiltered
+		return m, tea.Batch(m.setTracks(msg.tracks), m.spin())
 
 	case playTick:
 		if msg.seq != m.playSeq || msg.id == m.requested {
@@ -761,13 +772,14 @@ func (m *Library) View() tea.View {
 	name := "Library"
 	if m.inbox {
 		name = "Inbox"
-	} else if m.orphans {
+	} else if m.orphans && !m.unfiltered {
 		name = "In no playlist"
 	}
 	title := titleStyle.Render(fmt.Sprintf("%s · %d tracks", name, len(m.tracks)))
 	if s := m.scanView(); s != "" {
 		title += s
 	}
+	title += m.playlistsView()
 	title += statusStyle.Render("sorted by " + sortOrders[m.sortBy].name + " · s to change")
 	title = ansi.Truncate(title, m.width, "…")
 	content := lipgloss.JoinVertical(lipgloss.Left, title, m.zones.Mark(zoneTable, m.table.View()), m.statusLine())

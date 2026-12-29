@@ -20,6 +20,19 @@ func (a *App) Playlists() []model.Playlist {
 	return slices.Clone(a.snap.Playlists)
 }
 
+// PlaylistsLoaded reports whether Music's playlists have been read since
+// launch; until then no track looks like it is in one. When they have not
+// and the last try failed, err says why; a nil err means the first read is
+// still to finish.
+func (a *App) PlaylistsLoaded() (ok bool, err error) {
+	a.mmu.Lock()
+	defer a.mmu.Unlock()
+	if !a.snap.Taken.IsZero() {
+		return true, nil
+	}
+	return false, a.snapErr
+}
+
 // Memberships returns the playlists that hold track id. A track not in
 // Music is in none.
 func (a *App) Memberships(id model.TrackID) ([]model.Playlist, error) {
@@ -225,12 +238,15 @@ func (a *App) editPlaylistLocked(ctx context.Context, ids []model.TrackID, playl
 // and asks the reconciler for a pass.
 func (a *App) refreshSnapshot(ctx context.Context) error {
 	s, err := a.music.Snapshot(ctx)
+	a.mmu.Lock()
+	a.snapErr = err
+	if err == nil {
+		a.snap = s
+	}
+	a.mmu.Unlock()
 	if err != nil {
 		return err
 	}
-	a.mmu.Lock()
-	a.snap = s
-	a.mmu.Unlock()
 	a.bus.Publish(events.PlaylistsChanged{})
 	a.kickReconciler()
 	return nil

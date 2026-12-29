@@ -10,8 +10,8 @@ import (
 )
 
 // The Library has one spinner for whatever it is waiting on: a library
-// scan that has files to read, or analysis jobs running. It ticks only
-// while one of those is in progress.
+// scan that has files to read, analysis jobs running, or Music's playlists
+// for the o filter. It ticks only while one of those is in progress.
 
 func newSpinner() spinner.Model {
 	return spinner.New(spinner.WithSpinner(spinner.MiniDot))
@@ -19,13 +19,35 @@ func newSpinner() spinner.Model {
 
 // busy reports whether anything the spinner shows is in progress.
 func (m *Library) busy() bool {
-	return m.scanning() || m.analysis.pending()
+	return m.scanning() || m.analysis.pending() || m.loadingPlaylists()
 }
 
 // scanning reports whether a scan is reading files. A sweep that finds
 // nothing changed reports every file resolved at once, so it never shows.
 func (m *Library) scanning() bool {
 	return !m.scan.Done && m.scan.Scanned < m.scan.Total
+}
+
+// loadingPlaylists reports whether the o filter is waiting for Music's
+// playlists. A failed read ends the wait; see playlistsView.
+func (m *Library) loadingPlaylists() bool {
+	if !m.unfiltered {
+		return false
+	}
+	ok, err := m.app.PlaylistsLoaded()
+	return !ok && err == nil
+}
+
+// playlistsView is the o filter's part of the title line while the rows are
+// not filtered yet: the spinner, or why the playlists could not be read.
+func (m *Library) playlistsView() string {
+	if !m.unfiltered {
+		return ""
+	}
+	if _, err := m.app.PlaylistsLoaded(); err != nil {
+		return errorStyle.Render("cannot filter by playlist: " + err.Error())
+	}
+	return statusStyle.Render(m.spinner.View() + " loading playlists")
 }
 
 // spin starts the spinner if something is in progress and it is not

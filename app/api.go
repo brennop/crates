@@ -13,8 +13,8 @@ import (
 //	Library:   Query, Tracks, Refresh, FocusGained
 //	Files:     Promote, Overwrite, Delete
 //	Tags:      FullTags, WriteTags
-//	Playlists: PlaylistChoices, SetPlaylists, Playlists, Memberships,
-//	           AddToPlaylist, RemoveFromPlaylist
+//	Playlists: PlaylistChoices, SetPlaylists, Playlists, PlaylistsLoaded,
+//	           Memberships, AddToPlaylist, RemoveFromPlaylist
 //	Playback:  Play, Enqueue, Next, Previous, RemoveFromQueue, ClearQueue,
 //	           Queue, TogglePause, Seek, SetVolume
 //	Music:     MusicStatus, LaunchMusic, PendingImport, ConfirmImport,

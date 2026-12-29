@@ -78,8 +78,9 @@ type App struct {
 	reload reloadArm
 
 	// mmu guards the Music snapshot.
-	mmu  sync.Mutex
-	snap music.Snapshot
+	mmu     sync.Mutex
+	snap    music.Snapshot
+	snapErr error // why the last snapshot read failed; nil after one that worked
 
 	// The reconciler. musicOn is fixed at New.
 	musicOn bool
