@@ -68,11 +68,13 @@ var confirmKeys = struct{ Yes, No binding.Binding }{
 	No:  newBinding("n", "cancel", "n", "esc", "q", "x"),
 }
 
-// dialogKeys are the playlist dialog's own keys; the list brings movement
-// and filtering.
-var dialogKeys = struct{ Toggle, Close binding.Binding }{
-	Toggle: newBinding("space", "toggle", "space", "enter"),
-	Close:  newBinding("esc", "close", "esc", "p", "q"),
+// dialogKeys are the playlist dialog's own keys; the list brings the other
+// movement keys and filtering.
+var dialogKeys = struct{ Toggle, Close, HalfPageUp, HalfPageDown binding.Binding }{
+	Toggle:       newBinding("space", "toggle", "space", "enter"),
+	Close:        newBinding("esc", "close", "esc", "p", "q"),
+	HalfPageUp:   newBinding("ctrl+u", "half page up", "ctrl+u"),
+	HalfPageDown: newBinding("ctrl+d", "half page down", "ctrl+d"),
 }
 
 // pianoKeys are the piano panel's keys besides the notes (pianoNotes).

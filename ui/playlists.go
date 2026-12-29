@@ -108,6 +108,12 @@ func (d *playlistDialog) update(k tea.KeyPressMsg) (bool, tea.Cmd) {
 	case binding.Matches(k, dialogKeys.Toggle):
 		d.toggle()
 		return false, nil
+	case binding.Matches(k, dialogKeys.HalfPageUp):
+		d.move(-max(d.list.Paginator.PerPage/2, 1))
+		return false, nil
+	case binding.Matches(k, dialogKeys.HalfPageDown):
+		d.move(max(d.list.Paginator.PerPage/2, 1))
+		return false, nil
 	}
 	return false, d.updateList(k)
 }
@@ -118,6 +124,13 @@ func (d *playlistDialog) updateList(msg tea.Msg) tea.Cmd {
 	var cmd tea.Cmd
 	d.list, cmd = d.list.Update(msg)
 	return cmd
+}
+
+// move moves the cursor n rows, stopping at the ends of the list. The list
+// has whole-page keys only, which do nothing when every row fits.
+func (d *playlistDialog) move(n int) {
+	last := len(d.list.VisibleItems()) - 1
+	d.list.Select(max(min(d.list.Index()+n, last), 0))
 }
 
 // toggle flips the selected row's box. A playlist Music could not read

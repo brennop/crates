@@ -2,6 +2,7 @@ package ui
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/brennop/crates/app"
 	"github.com/brennop/crates/events"
 	"github.com/brennop/crates/model"
 	"github.com/brennop/crates/music"
@@ -193,6 +195,34 @@ func TestPlaylistDialogFilter(t *testing.T) {
 	}
 	if !slices.Contains(e.music.Members("Peak"), a.MusicID) {
 		t.Fatal("track not added to Peak")
+	}
+}
+
+func TestPlaylistDialogHalfPage(t *testing.T) {
+	up := tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl}
+	down := tea.KeyPressMsg{Code: 'd', Mod: tea.ModCtrl}
+	for _, n := range []int{0, 1, 8, 30} { // empty, single, one page, several pages
+		var c app.PlaylistChoices
+		for i := range n {
+			c.Playlists = append(c.Playlists, model.Playlist{ID: fmt.Sprint(i), Name: fmt.Sprint("List ", i)})
+		}
+		d := newPlaylistDialog(model.Track{}, c)
+		d.layout(80, 20)
+		half, last := max(d.list.Paginator.PerPage/2, 1), max(n-1, 0)
+		press := func(k tea.KeyPressMsg, want int) {
+			t.Helper()
+			d.update(k)
+			if got := d.list.Index(); got != want {
+				t.Fatalf("%d playlists, %s: cursor %d, want %d", n, k, got, want)
+			}
+		}
+		press(up, 0)
+		for at := 0; at < last; {
+			at = min(at+half, last)
+			press(down, at)
+		}
+		press(down, last)
+		press(up, max(last-half, 0))
 	}
 }
 
