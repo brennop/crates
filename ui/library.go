@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -49,6 +50,10 @@ type Library struct {
 
 	sortBy int  // index into sortOrders
 	inbox  bool // the table lists the inbox tracks instead of master
+
+	// orphans limits the master table to tracks in no editable playlist.
+	// The inbox ignores it: its tracks are never in one.
+	orphans bool
 
 	// views holds where each mode (keyed by inbox) was left, so i returns
 	// to the same track and scroll; modeRestore is the one the pending load
@@ -172,7 +177,7 @@ func (m *Library) Init() tea.Cmd {
 func (m *Library) load() tea.Cmd {
 	m.gen++
 	gen, ctx, a, field := m.gen, m.ctx, m.app, sortOrders[m.sortBy].field
-	role := model.Master
+	role, orphans := model.Master, m.orphans
 	if m.inbox {
 		role = model.Inbox
 	}
@@ -184,6 +189,9 @@ func (m *Library) load() tea.Cmd {
 		tracks := a.Tracks(ids)
 		if role == model.Master {
 			tracks = withArtist(tracks)
+			if orphans {
+				tracks = inNoPlaylist(a, tracks)
+			}
 		}
 		return libraryLoaded{gen: gen, tracks: tracks}
 	}
@@ -194,6 +202,22 @@ func withArtist(tracks []model.Track) []model.Track {
 	kept := tracks[:0]
 	for _, t := range tracks {
 		if strings.TrimSpace(t.Summary.Artist) != "" {
+			kept = append(kept, t)
+		}
+	}
+	return kept
+}
+
+// inNoPlaylist keeps the tracks that are in none of the playlists the p
+// dialog lists. Smart playlists and folders do not count.
+func inNoPlaylist(a *app.App, tracks []model.Track) []model.Track {
+	kept := tracks[:0]
+	for _, t := range tracks {
+		ps, err := a.Memberships(t.ID)
+		if err != nil {
+			continue // the track was removed since the query
+		}
+		if !slices.ContainsFunc(ps, func(p model.Playlist) bool { return p.Editable }) {
 			kept = append(kept, t)
 		}
 	}
@@ -331,6 +355,16 @@ func (m *Library) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.load() // setTracks keeps the cursor on the same track
 		case binding.Matches(msg, k.Inbox):
 			m.switchMode()
+			return m, m.load()
+		case binding.Matches(msg, k.Orphans):
+			if m.inbox {
+				return m, nil
+			}
+			if !m.app.Capabilities().MusicEnabled {
+				m.status = "playlists: Apple Music is off in the config"
+				return m, nil
+			}
+			m.orphans = !m.orphans
 			return m, m.load()
 		case binding.Matches(msg, k.Promote):
 			if !m.inbox {
@@ -499,6 +533,10 @@ func (m *Library) handleEvent(e events.Event) tea.Cmd {
 		return m.load()
 	case events.LibraryLoaded, events.TrackRemoved:
 		return m.load()
+	case events.PlaylistsChanged:
+		if m.orphans && !m.inbox {
+			return m.load()
+		}
 	case events.ScanProgress:
 		m.scan = e
 		return m.spin()
@@ -548,15 +586,15 @@ func (m *Library) openDialog(r PlaylistChoicesResult) {
 }
 
 // closeDialog closes the playlist dialog and saves its picks, if they
-// changed. Saving may promote the track, so the cursor keeps its row as
-// for P.
+// changed. Saving may promote the track or drop it from the orphans, so the
+// cursor keeps its row as for P.
 func (m *Library) closeDialog() tea.Cmd {
 	d := m.dialog
 	m.dialog = nil
 	if !d.changed() {
 		return nil
 	}
-	if d.promotes {
+	if d.promotes || m.orphans {
 		m.keepRow(d.id)
 	}
 	return SetPlaylists(m.ctx, m.app, d.id, d.chosen())
@@ -723,6 +761,8 @@ func (m *Library) View() tea.View {
 	name := "Library"
 	if m.inbox {
 		name = "Inbox"
+	} else if m.orphans {
+		name = "In no playlist"
 	}
 	title := titleStyle.Render(fmt.Sprintf("%s · %d tracks", name, len(m.tracks)))
 	if s := m.scanView(); s != "" {

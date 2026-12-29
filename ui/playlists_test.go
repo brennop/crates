@@ -343,3 +343,65 @@ func TestPlaylistDialogUnreadablePlaylist(t *testing.T) {
 		t.Fatalf("x1 = %v, p1 = %v", e.music.Members("x1"), e.music.Members("p1"))
 	}
 }
+
+func TestOrphansFilter(t *testing.T) {
+	e := newEnv(t)
+	a := e.inMusic(e.file(e.master, "a.mp3"))
+	b := e.inMusic(e.file(e.master, "b.mp3"))
+	c := e.file(e.master, "c.mp3") // not in Music
+	e.file(e.inbox, "d.mp3")
+	e.music.AddPlaylist(model.Playlist{ID: "p1", Name: "Warmup", Editable: true}, a.MusicID)
+	e.music.AddPlaylist(model.Playlist{ID: "p2", Name: "Smart"}, a.MusicID, b.MusicID)
+	noErr(t, "refresh", run[RefreshResult](t, Refresh(e.ctx, e.app)).Err)
+	m := libraryWith(t, e)
+
+	press := func(k string) {
+		t.Helper()
+		loaded, ok := find[libraryLoaded](feed(t, m, key(k)))
+		if !ok || loaded.err != nil {
+			t.Fatalf("%s: load = %+v", k, loaded)
+		}
+		feed(t, m, loaded)
+	}
+	listed := func(what string, want ...model.TrackID) {
+		t.Helper()
+		var got []model.TrackID
+		for _, tr := range m.tracks {
+			got = append(got, tr.ID)
+		}
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s: tracks = %v, want %v", what, got, want)
+		}
+	}
+
+	press("o")
+	listed("o", b.ID, c.ID)
+	if !strings.Contains(m.View().Content, "In no playlist · 2 tracks") {
+		t.Error("view does not name the filter")
+	}
+
+	// The inbox ignores the filter, which is still on when coming back.
+	press("i")
+	if len(m.tracks) != 1 {
+		t.Fatalf("inbox lists %d tracks, want 1", len(m.tracks))
+	}
+	if msgs := feed(t, m, key("o")); len(msgs) != 0 {
+		t.Fatalf("o in the inbox sent %v", msgs)
+	}
+	press("i")
+	listed("back from the inbox", b.ID, c.ID)
+
+	// A track added to a playlist leaves the list on PlaylistsChanged.
+	noErr(t, "set", run[SetPlaylistsResult](t, SetPlaylists(e.ctx, e.app, b.ID, []string{"p1"})).Err)
+	loaded, ok := find[libraryLoaded](exec(m.handleEvent(events.PlaylistsChanged{})))
+	if !ok {
+		t.Fatal("PlaylistsChanged did not reload")
+	}
+	feed(t, m, loaded)
+	listed("after adding b", c.ID)
+
+	press("o")
+	listed("o again", a.ID, b.ID, c.ID)
+}
