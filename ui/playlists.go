@@ -157,6 +157,17 @@ func (d *playlistDialog) chosen() []string {
 	return pids
 }
 
+// chosenNames lists the checked playlists' names, in list order.
+func (d *playlistDialog) chosenNames() []string {
+	var names []string
+	for _, it := range d.list.Items() {
+		if p, ok := it.(playlistItem); ok && d.picked[p.ID] {
+			names = append(names, p.Name)
+		}
+	}
+	return names
+}
+
 // changed reports whether the picks differ from the playlists that held
 // the track on open.
 func (d *playlistDialog) changed() bool {

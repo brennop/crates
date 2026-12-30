@@ -46,7 +46,8 @@ type Library struct {
 	playSeq   uint64        // bumped on every cursor move; only the latest tick plays
 	requested model.TrackID // the track last sent to Play
 	player    events.PlayerState
-	status    string // last error, shown in the status line
+	status    string    // last error, shown in the status line
+	holdUntil time.Time // clearStatus keeps status until then; see saves.go
 
 	sortBy int  // index into sortOrders
 	inbox  bool // the table lists the inbox tracks instead of master
@@ -66,6 +67,7 @@ type Library struct {
 	modeRestore *viewPos
 
 	dialog *playlistDialog // nil when closed
+	saves  []playlistSave  // playlist picks still being saved; see saves.go
 
 	analysis *analysisPanel // nil when closed; see analysis.go
 
@@ -423,7 +425,7 @@ func (m *Library) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.unfiltered = msg.unfiltered
-		return m, tea.Batch(m.setTracks(msg.tracks), m.spin())
+		return m, tea.Batch(m.setTracks(m.withoutLeaving(msg.tracks)), m.spin())
 
 	case playTick:
 		if msg.seq != m.playSeq || msg.id == m.requested {
@@ -439,7 +441,7 @@ func (m *Library) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = "play: " + msg.Err.Error()
 			m.requested = 0 // let the next move retry
 		} else {
-			m.status = ""
+			m.clearStatus()
 		}
 		return m, nil
 	case ClearQueueResult:
@@ -451,12 +453,7 @@ func (m *Library) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.openDialog(msg)
 		return m, nil
 	case SetPlaylistsResult:
-		if msg.Err != nil {
-			m.status = "playlists: " + msg.Err.Error()
-		} else {
-			m.status = ""
-		}
-		return m, nil
+		return m, m.playlistsSaved(msg)
 	case DeleteResult:
 		m.deleted(msg.Summary)
 		return m, nil
@@ -478,7 +475,7 @@ func (m *Library) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.Err != nil {
 			m.status = "edit: " + msg.Err.Error()
 		} else {
-			m.status = ""
+			m.clearStatus()
 		}
 		return m, nil
 	case TogglePauseResult:
@@ -598,7 +595,8 @@ func (m *Library) openDialog(r PlaylistChoicesResult) {
 
 // closeDialog closes the playlist dialog and saves its picks, if they
 // changed. Saving may promote the track or drop it from the orphans, so the
-// cursor keeps its row as for P.
+// cursor keeps its row as for P. An inbox track leaves the list at once; see
+// saves.go.
 func (m *Library) closeDialog() tea.Cmd {
 	d := m.dialog
 	m.dialog = nil
@@ -608,7 +606,7 @@ func (m *Library) closeDialog() tea.Cmd {
 	if d.promotes || m.orphans {
 		m.keepRow(d.id)
 	}
-	return SetPlaylists(m.ctx, m.app, d.id, d.chosen())
+	return tea.Batch(m.startSave(d), SetPlaylists(m.ctx, m.app, d.id, d.chosen()))
 }
 
 // delete deletes track id, remembering its row so the cursor stays there
@@ -652,7 +650,7 @@ func (m *Library) promoted(sum app.PromoteSummary) {
 	case len(sum.Failures) > 0:
 		m.status = "promote: " + sum.Failures[0].Err.Error()
 	default:
-		m.status = ""
+		m.clearStatus()
 	}
 }
 
@@ -661,7 +659,7 @@ func (m *Library) promoted(sum app.PromoteSummary) {
 func (m *Library) deleted(sum app.DeleteSummary) {
 	switch n := len(sum.Failures); {
 	case n == 0:
-		m.status = ""
+		m.clearStatus()
 	case n == 1:
 		m.status = "delete: " + sum.Failures[0].Err.Error()
 	default:
@@ -803,6 +801,7 @@ func (m *Library) View() tea.View {
 		title += s
 	}
 	title += m.playlistsView()
+	title += m.savesView()
 	title += statusStyle.Render("sorted by " + sortOrders[m.sortBy].name + " · s to change")
 	title = ansi.Truncate(title, m.width, "…")
 	content := lipgloss.JoinVertical(lipgloss.Left, title, m.zones.Mark(zoneTable, m.table.View()), m.statusLine())

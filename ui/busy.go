@@ -10,8 +10,8 @@ import (
 )
 
 // The Library has one spinner for whatever it is waiting on: a library
-// scan that has files to read, analysis jobs running, or Music's playlists
-// for the o filter. It ticks only while one of those is in progress.
+// scan that has files to read, analysis jobs running, Music's playlists for
+// the o filter, or playlist picks being saved. It ticks only while one of those is in progress.
 
 func newSpinner() spinner.Model {
 	return spinner.New(spinner.WithSpinner(spinner.MiniDot))
@@ -19,7 +19,7 @@ func newSpinner() spinner.Model {
 
 // busy reports whether anything the spinner shows is in progress.
 func (m *Library) busy() bool {
-	return m.scanning() || m.analysis.pending() || m.loadingPlaylists()
+	return m.scanning() || m.analysis.pending() || m.loadingPlaylists() || len(m.saves) > 0
 }
 
 // scanning reports whether a scan is reading files. A sweep that finds
