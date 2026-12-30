@@ -57,6 +57,11 @@ func newPlaylistDialog(t model.Track, c app.PlaylistChoices) *playlistDialog {
 	l.DisableQuitKeybindings()
 	l.Styles.PaginationStyle = lipgloss.NewStyle()
 	l.FilterInput = newPromptInput("/", "", 0)
+	for i, p := range c.Playlists {
+		if p.ID == c.Suggested {
+			l.Select(i) // the order stays Music's
+		}
+	}
 	d.list = l
 	return d
 }

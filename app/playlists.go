@@ -54,6 +54,7 @@ type PlaylistChoices struct {
 	Playlists []model.Playlist // editable only, in Music's order
 	Member    []string         // IDs of the playlists that hold the track now
 	Promotes  bool             // saving promotes the track (an inbox track)
+	Suggested string           // ID of the likeliest playlist not holding the track; "" = no guess
 }
 
 // PlaylistChoices reads the snapshot. Before the first read of the session
@@ -77,6 +78,7 @@ func (a *App) PlaylistChoices(id model.TrackID) (PlaylistChoices, error) {
 		return PlaylistChoices{}, err
 	}
 	mid := a.knownMusicID(t)
+	masters := a.lib.MasterTracks()
 	a.mmu.Lock()
 	defer a.mmu.Unlock()
 	for _, p := range a.snap.Playlists {
@@ -88,7 +90,43 @@ func (a *App) PlaylistChoices(id model.TrackID) (PlaylistChoices, error) {
 			c.Member = append(c.Member, p.ID)
 		}
 	}
+	c.Suggested = a.suggestLocked(t, masters, c)
 	return c, nil
+}
+
+// suggestLocked guesses which of c's playlists track t belongs in, from the
+// tags of the master tracks already in them. It leaves out the playlists
+// that hold t and the ones Music could not read. Callers hold mmu.
+func (a *App) suggestLocked(t model.Track, masters []model.Track, c PlaylistChoices) string {
+	byMusicID := make(map[string]model.TagSummary, len(masters))
+	for _, m := range masters {
+		if m.ID == t.ID {
+			continue
+		}
+		mid := m.MusicID
+		if mid == "" { // not matched by a reconcile pass yet
+			mid = a.snap.Tracks[m.Path]
+		}
+		if mid != "" {
+			byMusicID[mid] = m.Summary
+		}
+	}
+	members := make([][]model.TagSummary, len(c.Playlists))
+	for i, p := range c.Playlists {
+		for _, mid := range a.snap.Members[p.ID] {
+			if s, ok := byMusicID[mid]; ok {
+				members[i] = append(members[i], s)
+			}
+		}
+	}
+	i := suggestPlaylist(t.Summary, members, func(i int) bool {
+		p := c.Playlists[i]
+		return p.Err != "" || slices.Contains(c.Member, p.ID)
+	})
+	if i < 0 {
+		return ""
+	}
+	return c.Playlists[i].ID
 }
 
 // SetPlaylists makes track id a member of exactly the playlists want, among

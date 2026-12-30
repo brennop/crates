@@ -10,6 +10,7 @@ import (
 	"charm.land/bubbles/v2/list"
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/brennop/crates/app"
 	"github.com/brennop/crates/events"
@@ -512,5 +513,34 @@ func TestOrphansKeepsClosestTrack(t *testing.T) {
 		if len(m.tracks) != 6 || m.cursor != want {
 			t.Errorf("o again: cursor on row %d of %d, want %d", m.cursor, len(m.tracks), want)
 		}
+	}
+}
+
+// The dialog opens with the cursor on the suggested playlist, in Music's
+// order and with nothing ticked, also when that row is on a later page.
+func TestPlaylistDialogOpensOnSuggested(t *testing.T) {
+	var c app.PlaylistChoices
+	for i := range 30 {
+		c.Playlists = append(c.Playlists, model.Playlist{ID: fmt.Sprint(i), Name: fmt.Sprintf("list %02d", i), Editable: true})
+	}
+	for _, height := range []int{12, 60} {
+		for _, want := range []int{0, 1, 17, 29} {
+			c.Suggested = fmt.Sprint(want)
+			d := newPlaylistDialog(model.Track{}, c)
+			view := ansi.Strip(d.view(80, height))
+			if got := d.list.Index(); got != want {
+				t.Errorf("height %d: cursor on %d, want %d", height, got, want)
+			}
+			if !strings.Contains(view, fmt.Sprintf("[ ] list %02d", want)) {
+				t.Errorf("height %d: row %d not shown:\n%s", height, want, view)
+			}
+			if d.changed() || d.list.Items()[0].FilterValue() != "list 00" {
+				t.Error("the suggestion changed the picks or the order")
+			}
+		}
+	}
+	c.Suggested = ""
+	if d := newPlaylistDialog(model.Track{}, c); d.list.Index() != 0 {
+		t.Errorf("no suggestion: cursor on %d", d.list.Index())
 	}
 }
