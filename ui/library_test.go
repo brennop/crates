@@ -463,12 +463,24 @@ func TestVolumeKeys(t *testing.T) {
 	}
 
 	m.player = events.PlayerState{TrackID: 1, Path: "/x/a.mp3", Duration: 4 * time.Minute, Volume: 98}
+	shown := func() bool { return strings.Contains(ansi.Strip(m.statusLine()), "vol ") }
+	if shown() {
+		t.Error("volume shown before a change")
+	}
+	m.Update(AddVolumeResult{}) // not fed: its command waits to hide the volume
+	first := volumeHide{m.volumeSeq}
 	if line := ansi.Strip(m.statusLine()); lipgloss.Width(line) != 100 || !strings.HasSuffix(line, " 4:00 vol 98% ") {
 		t.Errorf("line = %q", line)
 	}
-	m.player.Volume = 100
-	if line := ansi.Strip(m.statusLine()); strings.Contains(line, "vol") {
-		t.Errorf("line at full volume = %q", line)
+	// A second change keeps it up past the first one's timer.
+	m.Update(AddVolumeResult{})
+	feed(t, m, first)
+	if !shown() {
+		t.Error("the first change's timer hid the second")
+	}
+	feed(t, m, volumeHide{m.volumeSeq})
+	if shown() {
+		t.Error("volume still shown after its timer")
 	}
 }
 

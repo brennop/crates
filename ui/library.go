@@ -93,6 +93,9 @@ type Library struct {
 	spinner  spinner.Model       // shown while busy; see busy.go
 	spinning bool                // a spinner tick is pending
 
+	volumeSeq   uint64 // the latest volume change, so an older volumeHide is ignored
+	volumeShown bool   // the volume is on the status line
+
 	selHidden bool // the table's highlight is off: the cursor is scrolled off screen
 
 	zones *zone.Manager // where the table and the bar are on screen, for clicks
@@ -172,6 +175,12 @@ func New(ctx context.Context, a *app.App, bus *events.Bus) tea.Model {
 
 // volumeStep is how much 9 and 0 change the volume, in percent, as in mpv.
 const volumeStep = 2
+
+// volumeShowFor is how long the volume stays on the status line after a change.
+const volumeShowFor = 1500 * time.Millisecond
+
+// volumeHide fires volumeShowFor after a volume change.
+type volumeHide struct{ seq uint64 }
 
 // Zone IDs for clicks.
 const (
@@ -493,6 +502,15 @@ func (m *Library) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case AddVolumeResult:
 		if msg.Err != nil {
 			m.status = "volume: " + msg.Err.Error()
+			return m, nil
+		}
+		m.volumeSeq++
+		m.volumeShown = true
+		hide := volumeHide{m.volumeSeq}
+		return m, tea.Tick(volumeShowFor, func(time.Time) tea.Msg { return hide })
+	case volumeHide:
+		if msg.seq == m.volumeSeq {
+			m.volumeShown = false
 		}
 		return m, nil
 	case SeekResult:
@@ -869,10 +887,10 @@ func (m *Library) statusLine() string {
 	return playingLine(m.playingName(), p.Position, p.Duration, m.width-lipgloss.Width(vol), m.zones) + vol
 }
 
-// volumeView is the volume at the end of the status line, or "" at full
-// volume and before the player has reported one.
+// volumeView is the volume at the end of the status line just after a change,
+// else "".
 func (m *Library) volumeView() string {
-	if m.player == (events.PlayerState{}) || m.player.Volume >= 100 {
+	if !m.volumeShown || m.player == (events.PlayerState{}) {
 		return ""
 	}
 	return lipgloss.NewStyle().Faint(true).Render(fmt.Sprintf("vol %.0f%% ", m.player.Volume))
