@@ -10,10 +10,10 @@ import (
 
 // Call is one method call recorded by Fake.
 type Call struct {
-	Op     string // "load", "pause", "resume", "stop", "seek", "volume", "close"
+	Op     string // "load", "pause", "resume", "stop", "seek", "volume", "add-volume", "close"
 	Path   string // load
 	Pos    time.Duration
-	Volume float64
+	Volume float64 // volume, or the delta of add-volume
 }
 
 // Fake is an in-memory Player for app tests. It records calls, returns the
@@ -74,5 +74,8 @@ func (f *Fake) Seek(_ context.Context, pos time.Duration) error {
 }
 func (f *Fake) SetVolume(_ context.Context, v float64) error {
 	return f.record(Call{Op: "volume", Volume: clampVolume(v)})
+}
+func (f *Fake) AddVolume(_ context.Context, delta float64) error {
+	return f.record(Call{Op: "add-volume", Volume: delta})
 }
 func (f *Fake) Close() error { return f.record(Call{Op: "close"}) }

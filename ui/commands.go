@@ -254,6 +254,12 @@ func SetVolume(ctx context.Context, a *app.App, v float64) tea.Cmd {
 	return func() tea.Msg { return SetVolumeResult{Err: a.SetVolume(ctx, v)} }
 }
 
+type AddVolumeResult struct{ Err error }
+
+func AddVolume(ctx context.Context, a *app.App, delta float64) tea.Cmd {
+	return func() tea.Msg { return AddVolumeResult{Err: a.AddVolume(ctx, delta)} }
+}
+
 // ---- Music ----
 
 type MusicStatusResult struct {

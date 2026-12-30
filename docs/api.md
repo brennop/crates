@@ -131,6 +131,7 @@ Both read the last snapshot; nothing is shown until the first `Refresh` / `Focus
 | `TogglePause(ctx, a)` | `TogglePauseResult{Err}` | player errors | `PlayerState` |
 | `Seek(ctx, a, d, relative)` | `SeekResult{Err}` | player errors | `PlayerState` |
 | `SetVolume(ctx, a, v)` | `SetVolumeResult{Err}` | player errors | `PlayerState` |
+| `AddVolume(ctx, a, delta)` | `AddVolumeResult{Err}` | player errors | `PlayerState` |
 
 `QueueState` is `{IDs, Pos, Playing}`; `Pos` is -1 and `Playing` 0 when nothing is current. The queue changes only through these commands and through the app itself (auto-advance on `TrackEnded`, deletes and overwrites dropping entries), so re-read `Queue` after those events. A track that fails to load is reported (`LoadFailed`, then `Error`) and playback stops.
 

@@ -251,6 +251,17 @@ func (m *MPV) SetVolume(ctx context.Context, v float64) error {
 	return m.set(ctx, "volume", clampVolume(v))
 }
 
+// AddVolume lets mpv do the sum, so quick repeats add up although the
+// published PlayerState lags. mpv clamps to volume-max (see startProcess).
+func (m *MPV) AddVolume(ctx context.Context, delta float64) error {
+	c, _, err := m.conn()
+	if err != nil {
+		return err
+	}
+	_, err = c.request(ctx, nil, []any{"add", "volume", delta})
+	return err
+}
+
 func (m *MPV) set(ctx context.Context, prop string, v any) error {
 	c, _, err := m.conn()
 	if err != nil {
@@ -485,7 +496,7 @@ func (p *proc) stop(d time.Duration) {
 
 func startProcess(bin, sock, pidfile string, extra []string) (*proc, net.Conn, error) {
 	os.Remove(sock)
-	args := append([]string{"--idle", "--no-video", "--no-terminal", "--input-ipc-server=" + sock}, extra...)
+	args := append([]string{"--idle", "--no-video", "--no-terminal", "--volume-max=100", "--input-ipc-server=" + sock}, extra...)
 	cmd := exec.Command(bin, args...)
 	// Its own process group: a Ctrl-C in the terminal must not reach mpv.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

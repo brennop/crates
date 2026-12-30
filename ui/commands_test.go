@@ -322,6 +322,8 @@ func TestPlaybackCommands(t *testing.T) {
 	noErr(t, "seek", run[SeekResult](t, Seek(e.ctx, e.app, 5*time.Second, true)).Err)
 	noErr(t, "volume", run[SetVolumeResult](t, SetVolume(e.ctx, e.app, 40)).Err)
 
+	noErr(t, "add volume", run[AddVolumeResult](t, AddVolume(e.ctx, e.app, -2)).Err)
+
 	r := run[RemoveFromQueueResult](t, RemoveFromQueue(e.ctx, e.app, 1))
 	if r.Index != 1 || r.Err != nil {
 		t.Errorf("remove from queue = %+v", r)

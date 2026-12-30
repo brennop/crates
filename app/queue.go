@@ -146,6 +146,13 @@ func (a *App) SetVolume(ctx context.Context, v float64) error {
 	return a.player.SetVolume(ctx, v)
 }
 
+// AddVolume changes the volume by delta, stopping at 0 and 100.
+func (a *App) AddVolume(ctx context.Context, delta float64) error {
+	a.pmu.Lock()
+	defer a.pmu.Unlock()
+	return a.player.AddVolume(ctx, delta)
+}
+
 // ---- helpers; callers hold pmu ----
 
 func (a *App) loadedID() model.TrackID {

@@ -448,6 +448,30 @@ func TestPlayingLine(t *testing.T) {
 	}
 }
 
+func TestVolumeKeys(t *testing.T) {
+	e := newEnv(t)
+	m := New(e.ctx, e.app, e.bus).(*Library)
+	feed(t, m, tea.WindowSizeMsg{Width: 100, Height: 20})
+	for _, k := range []string{"9", "0"} {
+		if r, ok := find[AddVolumeResult](feed(t, m, key(k))); !ok || r.Err != nil {
+			t.Errorf("%s = %+v, %v", k, r, ok)
+		}
+	}
+	calls := e.player.Calls()
+	if len(calls) != 2 || calls[0].Volume != -2 || calls[1].Volume != 2 {
+		t.Errorf("calls = %+v, want volume -2 then +2", calls)
+	}
+
+	m.player = events.PlayerState{TrackID: 1, Path: "/x/a.mp3", Duration: 4 * time.Minute, Volume: 98}
+	if line := ansi.Strip(m.statusLine()); lipgloss.Width(line) != 100 || !strings.HasSuffix(line, " 4:00 vol 98% ") {
+		t.Errorf("line = %q", line)
+	}
+	m.player.Volume = 100
+	if line := ansi.Strip(m.statusLine()); strings.Contains(line, "vol") {
+		t.Errorf("line at full volume = %q", line)
+	}
+}
+
 // waitZone renders m and waits for bubblezone, which records zones on its
 // own goroutine, to know where id is.
 func waitZone(t *testing.T, m *Library, id string) *zone.ZoneInfo {

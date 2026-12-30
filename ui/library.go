@@ -170,6 +170,9 @@ func New(ctx context.Context, a *app.App, bus *events.Bus) tea.Model {
 	}
 }
 
+// volumeStep is how much 9 and 0 change the volume, in percent, as in mpv.
+const volumeStep = 2
+
 // Zone IDs for clicks.
 const (
 	zoneTable = "table"
@@ -353,6 +356,10 @@ func (m *Library) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 			return m, TogglePause(m.ctx, m.app)
+		case binding.Matches(msg, k.VolumeDown):
+			return m, AddVolume(m.ctx, m.app, -volumeStep)
+		case binding.Matches(msg, k.VolumeUp):
+			return m, AddVolume(m.ctx, m.app, volumeStep)
 		case binding.Matches(msg, k.Search):
 			m.openSearch()
 			return m, nil
@@ -481,6 +488,11 @@ func (m *Library) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case TogglePauseResult:
 		if msg.Err != nil {
 			m.status = "pause: " + msg.Err.Error()
+		}
+		return m, nil
+	case AddVolumeResult:
+		if msg.Err != nil {
+			m.status = "volume: " + msg.Err.Error()
 		}
 		return m, nil
 	case SeekResult:
@@ -851,9 +863,19 @@ func (m *Library) statusLine() string {
 	}
 	p := m.player
 	if p.Idle || p.TrackID == 0 {
-		return statusStyle.Render("stopped")
+		return statusStyle.Render("stopped") + m.volumeView()
 	}
-	return playingLine(m.playingName(), p.Position, p.Duration, m.width, m.zones)
+	vol := m.volumeView()
+	return playingLine(m.playingName(), p.Position, p.Duration, m.width-lipgloss.Width(vol), m.zones) + vol
+}
+
+// volumeView is the volume at the end of the status line, or "" at full
+// volume and before the player has reported one.
+func (m *Library) volumeView() string {
+	if m.player == (events.PlayerState{}) || m.player.Volume >= 100 {
+		return ""
+	}
+	return lipgloss.NewStyle().Faint(true).Render(fmt.Sprintf("vol %.0f%% ", m.player.Volume))
 }
 
 // playingName is what the playing line shows before the times: the state

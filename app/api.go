@@ -16,7 +16,7 @@ import (
 //	Playlists: PlaylistChoices, SetPlaylists, Playlists, PlaylistsLoaded,
 //	           Memberships, AddToPlaylist, RemoveFromPlaylist
 //	Playback:  Play, Enqueue, Next, Previous, RemoveFromQueue, ClearQueue,
-//	           Queue, TogglePause, Seek, SetVolume
+//	           Queue, TogglePause, Seek, SetVolume, AddVolume
 //	Music:     MusicStatus, LaunchMusic, PendingImport, ConfirmImport,
 //	           CancelImport, DeadEntries
 //	Other:     Capabilities, Close

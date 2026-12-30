@@ -105,7 +105,7 @@ func (m *Library) pianoStartedMsg(msg pianoStarted) {
 }
 
 // pianoKey handles a key press while the piano is open. Space still pauses
-// the track and m toggles the analysis panel; other keys do nothing.
+// the track, 9 and 0 change its volume and m toggles the analysis panel; other keys do nothing.
 func (m *Library) pianoKey(msg tea.KeyPressMsg) tea.Cmd {
 	p := m.piano
 	switch {
@@ -120,6 +120,10 @@ func (m *Library) pianoKey(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case binding.Matches(msg, libraryKeys.Pause):
 		return TogglePause(m.ctx, m.app)
+	case binding.Matches(msg, libraryKeys.VolumeDown):
+		return AddVolume(m.ctx, m.app, -volumeStep)
+	case binding.Matches(msg, libraryKeys.VolumeUp):
+		return AddVolume(m.ctx, m.app, volumeStep)
 	case binding.Matches(msg, libraryKeys.Analyze):
 		return m.toggleAnalysis()
 	}

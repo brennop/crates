@@ -31,6 +31,8 @@ type Player interface {
 	Seek(ctx context.Context, pos time.Duration) error
 	// SetVolume sets the volume, 0–100; values outside are clamped.
 	SetVolume(ctx context.Context, v float64) error
+	// AddVolume changes the volume by delta, stopping at 0 and 100.
+	AddVolume(ctx context.Context, delta float64) error
 	Close() error
 }
 

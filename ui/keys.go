@@ -20,6 +20,7 @@ var libraryKeys = struct {
 	EditTitle, EditArtist, EditComment, EditKey      binding.Binding
 	Playlists, Delete, DeleteNow, Analyze, Inbox     binding.Binding
 	Promote, Spek, Piano, Orphans                    binding.Binding
+	VolumeDown, VolumeUp                             binding.Binding
 
 	// z and g are prefixes: zz centers, gg goes to the top, ge edits the
 	// genre. A lone g must not go to the top (see New).
@@ -47,6 +48,10 @@ var libraryKeys = struct {
 	Spek:      newBinding("S", "spectrogram", "S"),
 	Piano:     newBinding("v", "piano", "v"),
 	Orphans:   newBinding("o", "in no playlist", "o"),
+
+	// As in mpv.
+	VolumeDown: newBinding("9", "volume down", "9"),
+	VolumeUp:   newBinding("0", "volume up", "0"),
 
 	Center:    newBinding("zz", "center", "z"),
 	G:         newBinding("g", "prefix", "g"),

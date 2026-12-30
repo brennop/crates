@@ -87,6 +87,24 @@ func TestRealMPV(t *testing.T) {
 		return ok && s.Path == long && s.Position >= 20*time.Second && s.Volume == 37 && !s.Idle &&
 			(s.Duration-longDur).Abs() < 100*time.Millisecond
 	})
+	// Relative changes add up and stop at 100, not at mpv's own 130.
+	volume := func(want float64) {
+		t.Helper()
+		sk.wait(t, 5*time.Second, func(e events.Event) bool {
+			s, ok := e.(events.PlayerState)
+			return ok && s.Volume == want
+		})
+	}
+	for range 3 {
+		if err := m.AddVolume(ctx, -2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	volume(31)
+	if err := m.AddVolume(ctx, 200); err != nil {
+		t.Fatal(err)
+	}
+	volume(100)
 	if err := m.Seek(ctx, 40*time.Second); err != nil {
 		t.Fatal(err)
 	}
